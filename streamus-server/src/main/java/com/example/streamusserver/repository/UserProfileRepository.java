@@ -1,6 +1,7 @@
 package com.example.streamusserver.repository;
 
 import com.example.streamusserver.model.UserProfile;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,4 +19,10 @@ public interface UserProfileRepository extends JpaRepository<UserProfile, Long> 
     List<UserProfile> findAll();
 
     Optional<UserProfile> findByUsername(String username);
+
+    List<UserProfile> findByUsernameContainingIgnoreCaseOrFullnameContainingIgnoreCase(
+            String username,
+            String fullname,
+            Pageable pageable
+    );
 }

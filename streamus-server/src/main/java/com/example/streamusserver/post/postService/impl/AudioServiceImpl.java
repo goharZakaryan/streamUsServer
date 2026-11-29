@@ -17,6 +17,9 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.PageRequest;
+import java.util.Collections;
+
 @Service
 @RequiredArgsConstructor
 public class AudioServiceImpl implements AudioService {
@@ -31,6 +34,20 @@ public class AudioServiceImpl implements AudioService {
         List<Audio> favoriteAudios=getFavoriteAudios(id);
         allByUserProfileId.addAll(favoriteAudios);
         return audioItemMapper.toDtoList(allByUserProfileId);
+    }
+
+    // внутри AudioServiceImpl:
+    @Override
+    public List<AudioItemResponseDto> searchAudios(String query) {
+        if (query == null || query.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Audio> found = audioRepository.findBySelectedAudioFileNameContainingIgnoreCase(
+                query.trim(),
+                PageRequest.of(0, 50)
+        );
+        System.out.println("AUDIO SEARCH: query='" + query + "', found=" + found.size());
+        return audioItemMapper.toDtoList(found);
     }
 
     @Override

@@ -32,6 +32,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import org.springframework.data.domain.PageRequest;
+import java.util.Collections;
+
 
 @Service
 @RequiredArgsConstructor
@@ -319,8 +322,26 @@ public class UserProfileServiceImpl implements UserProfileService {
 
     @Override
     public SearchResponse searchProfiles(SearchRequest searchRequest) {
-        List<UserProfile> profiles = userProfileRepository.findAll();
         SearchResponse searchResponse = new SearchResponse();
+        String query = (searchRequest != null && searchRequest.getQuery() != null)
+                ? searchRequest.getQuery().trim()
+                : "";
+
+        if (query.isEmpty()) {
+            searchResponse.setItemCount(0);
+            searchResponse.setItems(Collections.emptyList());
+            return searchResponse;
+        }
+
+        List<UserProfile> profiles = userProfileRepository
+                .findByUsernameContainingIgnoreCaseOrFullnameContainingIgnoreCase(
+                        query,
+                        query,
+                        PageRequest.of(0, 50)
+                );
+
+        System.out.println("PROFILE SEARCH: query='" + query + "', found=" + profiles.size());
+
         searchResponse.setItemCount(profiles.size());
         searchResponse.setItems(profiles);
         return searchResponse;
@@ -328,10 +349,9 @@ public class UserProfileServiceImpl implements UserProfileService {
 
     @Override
     public SearchResponse searchProfilesPreload(SearchRequest searchRequest) {
-        List<UserProfile> profiles = userProfileRepository.findAll();
         SearchResponse searchResponse = new SearchResponse();
-        searchResponse.setItemCount(profiles.size());
-        searchResponse.setItems(profiles);
+        searchResponse.setItemCount(0);
+        searchResponse.setItems(Collections.emptyList());
         return searchResponse;
     }
 

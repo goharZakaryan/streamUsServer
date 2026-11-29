@@ -27,13 +27,24 @@ public class AudioController {
         }
     }
 
-    @GetMapping()
+  /*  @GetMapping()
     public ResponseEntity<List<AudioItemResponseDto>> loadAudios() {
         try {
             return ResponseEntity.ok(audioService.getAudios());
         } catch (Exception e) {
             e.printStackTrace();
             // Return a meaningful error code (e.g., HTTP 500)
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
+        }
+    }  */
+
+    @GetMapping()
+    public ResponseEntity<List<AudioItemResponseDto>> loadAudios(
+            @RequestParam(value = "query", required = false) String query) {
+        try {
+            return ResponseEntity.ok(audioService.searchAudios(query));
+        } catch (Exception e) {
+            e.printStackTrace();
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
         }
     }

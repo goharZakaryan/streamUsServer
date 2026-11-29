@@ -8,6 +8,9 @@ import java.util.List;
 public interface AudioService {
     List<AudioItemResponseDto> getUserAudios(Long id);
 
+    // внутри AudioServiceImpl:
+    List<AudioItemResponseDto> searchAudios(String query);
+
     List<AudioItemResponseDto> getAudios();
 
     LikeResponse likeAudio(Long userId, Long audioId);

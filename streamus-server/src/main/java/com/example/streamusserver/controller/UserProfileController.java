@@ -38,10 +38,9 @@ public class UserProfileController {
         return ResponseEntity.ok(userProfileService.save(profileRequestDto));
     }
 
-    @PostMapping
+    @PostMapping("/search")
     public ResponseEntity<SearchResponse> searchProfiles(@RequestBody SearchRequest searchRequest) {
         return ResponseEntity.ok(userProfileService.searchProfiles(searchRequest));
-
     }
 
     @PostMapping("/search/preload")
