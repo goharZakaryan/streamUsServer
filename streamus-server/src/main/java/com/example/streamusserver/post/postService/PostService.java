@@ -12,6 +12,9 @@ import java.util.List;
 import java.util.Optional;
 
 public interface PostService {
+
+    StreamResponseDto searchVideoPosts(String query);
+
     String saveFile(MultipartFile file, Long accountId);
 
     Post updateItem(Post item);

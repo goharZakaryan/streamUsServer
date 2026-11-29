@@ -43,6 +43,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -262,6 +263,31 @@ public class PostServiceImpl implements PostService {
         PostResponseDto response = new PostResponseDto();
         response.setError(true);
         response.setMessage(message);
+        return response;
+    }
+
+    @Override
+    public StreamResponseDto searchVideoPosts(String query) {
+        StreamResponseDto response = new StreamResponseDto();
+        String trimmed = query != null ? query.trim() : "";
+
+        if (trimmed.isEmpty()) {
+            response.setError(false);
+            response.setItems(Collections.emptyList());
+            response.setViewMore(false);
+            return response;
+        }
+
+        List<Post> items = postRepository.searchVideoPostsByText(
+                trimmed,
+                ImageType.VIDEO,
+                PageRequest.of(0, 50)
+        );
+        System.out.println("SHORTS SEARCH: query='" + trimmed + "', found=" + items.size());
+
+        response.setError(false);
+        response.setItems(postMapper.converttoDto(items));
+        response.setViewMore(false);
         return response;
     }
 

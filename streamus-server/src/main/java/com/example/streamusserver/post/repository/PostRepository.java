@@ -36,5 +36,18 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             "(SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId) " +
             "ORDER BY p.createdAt DESC")
     List<Post> findByIdLessThanOrderByCreatedAtDesc(Long id, Pageable pageable);
+
+    @Query("""
+        SELECT DISTINCT p FROM Post p
+        JOIN p.mediaItem mi
+        WHERE mi.type = :videoType
+        AND LOWER(p.postText) LIKE LOWER(CONCAT('%', :query, '%'))
+        ORDER BY p.createdAt DESC
+    """)
+    List<Post> searchVideoPostsByText(
+            @Param("query") String query,
+            @Param("videoType") ImageType videoType,
+            Pageable pageable
+    );
 }
 

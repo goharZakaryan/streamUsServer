@@ -42,6 +42,12 @@ public class PostController {
 
     }
 
+    @GetMapping("/posts/search")
+    public ResponseEntity<StreamResponseDto> searchVideoPosts(
+            @RequestParam(value = "query", required = false) String query) {
+        return ResponseEntity.ok(postService.searchVideoPosts(query));
+    }
+
 
     @PostMapping("/post/save")
     public ResponseEntity<PostResponseDto> createPost(@RequestBody PostRequestDto postRequest) {
