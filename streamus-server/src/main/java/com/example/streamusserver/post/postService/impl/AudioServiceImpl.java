@@ -28,15 +28,91 @@ public class AudioServiceImpl implements AudioService {
     private final UserProfileService userProfileService;
     private final UserAudioRepository userAudioRepository;
 
-    @Override
+   /* @Override
     public List<AudioItemResponseDto> getUserAudios(Long id) {
         List<Audio> allByUserProfileId = audioRepository.findAllByUserProfileId(id);
         List<Audio> favoriteAudios=getFavoriteAudios(id);
         allByUserProfileId.addAll(favoriteAudios);
         return audioItemMapper.toDtoList(allByUserProfileId);
+    }  */
+
+    @Override
+    public List<AudioItemResponseDto> getUserAudios(Long id) {
+        List<Audio> ownAudios = audioRepository.findAllByUserProfileId(id);
+        List<Audio> favoriteAudios = getFavoriteAudios(id);
+
+        java.util.LinkedHashMap<Long, Audio> uniqueAudios = new java.util.LinkedHashMap<>();
+        for (Audio a : ownAudios) {
+            uniqueAudios.put(a.getId(), a);
+        }
+        for (Audio a : favoriteAudios) {
+            uniqueAudios.putIfAbsent(a.getId(), a);
+        }
+
+        return audioItemMapper.toDtoList(new java.util.ArrayList<>(uniqueAudios.values()));
     }
 
-    // внутри AudioServiceImpl:
+  /*  @Transactional
+    public void deleteAudio(Long userId, Long audioId) {
+        UserProfile user = userProfileService.findById(userId).orElseThrow();
+        Audio audio = audioRepository.findById(audioId).orElseThrow();
+
+        // 1. Всегда убираем трек из избранного/сохранённых текущего пользователя
+        userAudioRepository.findByUserAndAudio(user, audio)
+                .ifPresent(userAudioRepository::delete);
+
+        // 2. Если текущий пользователь — владелец загруженного трека, удаляем сам трек
+        if (audio.getUserProfile() != null && audio.getUserProfile().getId().equals(userId)) {
+            userAudioRepository.deleteUserAudioByAudio(audio);
+
+            if (audio.getMedia() != null && audio.getMedia().getAudios() != null) {
+                audio.getMedia().getAudios().remove(audio);
+                audio.setMedia(null);
+            }
+            audio.setUserProfile(null);
+            audioRepository.delete(audio);
+            audioRepository.flush();
+        }
+    }  */
+
+    @Transactional
+    public void deleteAudio(Long userId, Long audioId) {
+        UserProfile user = userProfileService.findById(userId).orElseThrow();
+        Audio audio = audioRepository.findById(audioId).orElseThrow();
+
+        // 1. Убираем трек из избранного текущего пользователя
+        userAudioRepository.findByUserAndAudio(user, audio)
+                .ifPresent(ua -> {
+                    userAudioRepository.delete(ua);
+                    userAudioRepository.flush();
+                });
+
+        // 2. Проверяем, является ли пользователь владельцем трека (напрямую или через пост/медиа)
+        boolean isDirectOwner = audio.getUserProfile() != null
+                && audio.getUserProfile().getId().equals(userId);
+        boolean isMediaOwner = audio.getMedia() != null
+                && audio.getMedia().getPost() != null
+                && audio.getMedia().getPost().getAccount() != null
+                && audio.getMedia().getPost().getAccount().getId().equals(userId);
+
+        if (isDirectOwner || isMediaOwner) {
+            userAudioRepository.deleteUserAudioByAudio(audio);
+            userAudioRepository.flush();
+
+            if (audio.getMedia() != null) {
+                var media = audio.getMedia();
+                if (media.getAudios() != null) {
+                    media.getAudios().remove(audio);
+                }
+                audio.setMedia(null);
+            }
+
+            audio.setUserProfile(null);
+            audioRepository.delete(audio);
+            audioRepository.flush();
+        }
+    }
+
     @Override
     public List<AudioItemResponseDto> searchAudios(String query) {
         if (query == null || query.trim().isEmpty()) {
@@ -46,15 +122,51 @@ public class AudioServiceImpl implements AudioService {
                 query.trim(),
                 PageRequest.of(0, 50)
         );
-        System.out.println("AUDIO SEARCH: query='" + query + "', found=" + found.size());
-        return audioItemMapper.toDtoList(found);
+
+        java.util.LinkedHashMap<String, Audio> uniqueByName = new java.util.LinkedHashMap<>();
+        for (Audio audio : found) {
+            String key = audio.getSelectedAudioFileName() != null
+                    ? audio.getSelectedAudioFileName().trim().toLowerCase()
+                    : String.valueOf(audio.getId());
+            uniqueByName.putIfAbsent(key, audio);
+        }
+
+        return audioItemMapper.toDtoList(new java.util.ArrayList<>(uniqueByName.values()));
     }
+
+    @Transactional
+    public LikeResponse likeAudio(Long userId, Long audioId) {
+        UserProfile user = userProfileService.findById(userId).orElseThrow();
+        Audio audio = audioRepository.findById(audioId).orElseThrow();
+
+        Optional<UserAudio> existing = userAudioRepository.findByUserAndAudio(user, audio);
+
+        if (existing.isPresent()) {
+            if (existing.get().isFavorite()) {
+                userAudioRepository.delete(existing.get());
+                return new LikeResponse(false, 0);
+            } else {
+                existing.get().setFavorite(true);
+                userAudioRepository.save(existing.get());
+                return new LikeResponse(true, 0);
+            }
+        } else {
+            UserAudio ua = new UserAudio();
+            ua.setUser(user);
+            ua.setAudio(audio);
+            ua.setFavorite(true);
+            userAudioRepository.save(ua);
+            return new LikeResponse(true, 0);
+        }
+    }
+
+
 
     @Override
     public List<AudioItemResponseDto> getAudios() {
         return audioItemMapper.toDtoList(audioRepository.findAll());
     }
-    @Transactional
+ /*   @Transactional
     public void deleteAudio(Long userId, Long audioId) {
 
         UserProfile user = userProfileService.findById(userId).orElseThrow();
@@ -68,27 +180,8 @@ public class AudioServiceImpl implements AudioService {
         }
         userAudioRepository.findByUserAndAudio(user, audio)
                 .ifPresent(userAudioRepository::delete);
-    }
-    @Transactional
-    public LikeResponse likeAudio(Long userId, Long audioId) {
-        UserProfile user = userProfileService.findById(userId).orElseThrow();
-        Audio audio = audioRepository.findById(audioId).orElseThrow();
+    }  */
 
-        Optional<UserAudio> existing = userAudioRepository.findByUserAndAudio(user, audio);
-
-        if (existing.isPresent()) {
-            existing.get().setFavorite(false);
-            userAudioRepository.save(existing.get());
-            return new LikeResponse(false, 0);
-        } else {
-            UserAudio ua = new UserAudio();
-            ua.setUser(user);
-            ua.setAudio(audio);
-            ua.setFavorite(true);
-            userAudioRepository.save(ua);
-            return new LikeResponse(true, 0);
-        }
-    }
     public List<Audio> getFavoriteAudios(Long userId) {
 
         UserProfile user = userProfileService.findById(userId).orElseThrow();
