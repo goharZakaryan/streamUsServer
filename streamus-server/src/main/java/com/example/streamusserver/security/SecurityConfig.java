@@ -19,6 +19,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class SecurityConfig implements WebMvcConfigurer {
     @Autowired
     private JwtAuthenticationFilter jwtAuthenticationFilter;
+    @org.springframework.beans.factory.annotation.Value("${file.path}")
+    private String filePath;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -34,6 +36,9 @@ public class SecurityConfig implements WebMvcConfigurer {
                         .requestMatchers("/**/*.gif").permitAll()
                         .requestMatchers("/**/*.mp4").permitAll()
                         .requestMatchers("/**/*.mp3").permitAll()
+                        .requestMatchers("/uploads/**", "/stories/**").permitAll()
+                        .requestMatchers("/**/*.webp", "/**/*.heic", "/**/*.mov", "/**/*.JPG", "/**/*.JPEG", "/**/*.PNG", "/**/*.MP4").permitAll()
+                        .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
@@ -47,12 +52,19 @@ public class SecurityConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        // Handle files in the public directory
-        registry.addResourceHandler("/public/**")
-                .addResourceLocations("file:streamus-server/public/")
-                .setCachePeriod(0);  // Set to 0 for development, adjust for production
+        String uploadLocation = java.nio.file.Paths.get(filePath)
+                .toAbsolutePath()
+                .normalize()
+                .toUri()
+                .toString();
+        if (!uploadLocation.endsWith("/")) {
+            uploadLocation += "/";
+        }
 
-        // Handle static resources
+        registry.addResourceHandler("/public/**")
+                .addResourceLocations(uploadLocation, "file:public/", "file:streamus-server/public/")
+                .setCachePeriod(0);
+
         registry.addResourceHandler("/static/**")
                 .addResourceLocations("classpath:/static/")
                 .setCachePeriod(0);
@@ -66,5 +78,13 @@ public class SecurityConfig implements WebMvcConfigurer {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    //hayk30nov
+    @Bean
+    public org.springframework.boot.CommandLineRunner fixStoryConstraint(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+        return args -> {
+            jdbcTemplate.execute("ALTER TABLE stories_viewed_by DROP CONSTRAINT IF EXISTS stories_viewed_by_viewed_by_id_key");
+        };
     }
 }
