@@ -122,7 +122,7 @@ public class PostServiceImpl implements PostService {
         }
     }  */
 
-    @Transactional
+  /*  @Transactional
     public void deletePost(HideItemRequestDto itemRequestDto) {
         if (!jwtUtil.isTokenValid(itemRequestDto.getAccessToken())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to delete items");
@@ -186,18 +186,83 @@ public class PostServiceImpl implements PostService {
             // Удаляем весь пост целиком (из ленты новостей)
             deletePostWithDependencies(post);
         }
+    }  */
+
+    @Transactional
+    public void deletePost(HideItemRequestDto itemRequestDto) {
+        if (!jwtUtil.isTokenValid(itemRequestDto.getAccessToken())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to delete items");
+        }
+        UserProfile user = userProfileService.findById(itemRequestDto.getUserId())
+                .orElseThrow(() -> new UserNotFoundException(itemRequestDto.getUserId().toString()));
+
+        Long targetId = itemRequestDto.getPostId();
+        MediaItem mediaItem = null;
+        Post post = null;
+
+        if (targetId != null) {
+            mediaItem = mediaItemRepository.findById(targetId).orElse(null);
+        }
+
+        if (mediaItem == null && itemRequestDto.getItemUrl() != null) {
+            if (ImageType.PHOTO.name().equalsIgnoreCase(itemRequestDto.getType())) {
+                mediaItem = mediaItemRepository.findByImageUrl(itemRequestDto.getItemUrl());
+            } else {
+                mediaItem = mediaItemRepository.findByVideoUrl(itemRequestDto.getItemUrl());
+            }
+        }
+
+        if (mediaItem != null) {
+            post = mediaItem.getPost();
+        } else if (targetId != null) {
+            post = findById(targetId)
+                    .orElseThrow(() -> new PostNotFoundException(targetId));
+        }
+
+        if (post == null) {
+            throw new PostNotFoundException(targetId);
+        }
+
+        if (post.getAccount() != null && !post.getAccount().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only delete your own posts");
+        }
+
+        if (mediaItem != null) {
+            List<MediaItem> mediaList = post.getMediaItem();
+            if (mediaList != null) {
+                MediaItem finalMediaItem = mediaItem;
+                mediaList.removeIf(m -> m.getId().equals(finalMediaItem.getId()));
+            }
+            mediaItem.setPost(null);
+            mediaItemRepository.delete(mediaItem);
+            mediaItemRepository.flush();
+
+            // Если в посте больше не осталось медиа — удаляем сам пост целиком вместе с описанием
+            if (mediaList == null || mediaList.isEmpty()) {
+                deletePostWithDependencies(post);
+            } else {
+                postRepository.saveAndFlush(post);
+            }
+        } else {
+            deletePostWithDependencies(post);
+        }
     }
 
     private void deletePostWithDependencies(Post post) {
         commentService.deleteAll(commentRepository.findByPostId(post.getId()));
         notificationService.deleteAllByPost(post);
-        // Если у вас есть репозиторий лайков (например, likeRepository), добавьте сюда:
-        // likeRepository.deleteByPostId(post.getId());
+
         if (post.getMediaItem() != null && !post.getMediaItem().isEmpty()) {
+            for (MediaItem m : post.getMediaItem()) {
+                m.setPost(null);
+            }
             mediaItemRepository.deleteAll(post.getMediaItem());
             post.getMediaItem().clear();
+            mediaItemRepository.flush();
         }
+
         postRepository.delete(post);
+        postRepository.flush();
     }
 
     @Transactional
