@@ -223,7 +223,7 @@ public class CommentServiceImpl implements CommentService {
         return commentRepository.findById(commentId).get();
     }
 
-    @Override
+  /*  @Override
     @Transactional
     public void deleteComment(HideItemRequestDto request) {
 
@@ -258,7 +258,56 @@ public class CommentServiceImpl implements CommentService {
         commentRepository.delete(comment);
 
         postRepository.save(post);
+    }  */
+
+    @Override
+    @Transactional
+    public void deleteComment(HideItemRequestDto request) {
+        Comment comment = commentRepository.findById(request.getPostId())
+                .orElseThrow(() -> new RuntimeException("Comment not found"));
+
+        Post post = postRepository.findById(comment.getPost().getId())
+                .orElseThrow(() -> new PostNotFoundException(comment.getPost().getId()));
+
+        // Разрешаем удаление автору комментария ИЛИ владельцу поста
+        boolean isCommentAuthor = comment.getUser().getId().equals(request.getUserId());
+        boolean isPostOwner = post.getAccount() != null && post.getAccount().getId().equals(request.getUserId());
+        if (!isCommentAuthor && !isPostOwner) {
+            throw new RuntimeException("Not authorized to delete this comment");
+        }
+
+        List<Comment> replies = commentRepository.findAllByRootId(comment.getId());
+        int deletedCount = replies.size() + 1;
+
+        // Если это ответ на другой комментарий — уменьшаем repliesCount у родителя
+        if (comment.getParentComment() != null) {
+            Comment parent = comment.getParentComment();
+            parent.setRepliesCount(Math.max(0, parent.getRepliesCount() - 1));
+            commentRepository.save(parent);
+
+            if (comment.getRootId() != null && !comment.getRootId().equals(parent.getId())) {
+                commentRepository.findById(comment.getRootId()).ifPresent(root -> {
+                    root.setRepliesCount(Math.max(0, root.getRepliesCount() - 1));
+                    commentRepository.save(root);
+                });
+            }
+        }
+
+        post.setCommentsCount(Math.max(0, post.getCommentsCount() - deletedCount));
+
+        // 1. Удаляем скрытия
+        hiddenCommentService.deleteByCommentOrRootId(comment.getId());
+
+        // 2. Удаляем ответы и сам комментарий
+        if (!replies.isEmpty()) {
+            commentRepository.deleteAll(replies);
+        }
+        commentRepository.delete(comment);
+        commentRepository.flush();
+
+        postRepository.save(post);
     }
+
 //    @Transactional
 //    public CommentResponseDto updateComment(Long commentId, Long userId, String content) {
 //        Comment comment = commentRepository.findById(commentId)
