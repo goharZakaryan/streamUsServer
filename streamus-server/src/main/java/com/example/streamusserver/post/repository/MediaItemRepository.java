@@ -17,4 +17,6 @@ public interface MediaItemRepository extends JpaRepository<MediaItem, Long> {
     List<MediaItem> findByType( ImageType type);
 
     List<MediaItem> findByPostAccountIdAndTypeIn(Long userId, List<ImageType> photo);
+
+    MediaItem findByVideoUrl(String itemUrl);
 }

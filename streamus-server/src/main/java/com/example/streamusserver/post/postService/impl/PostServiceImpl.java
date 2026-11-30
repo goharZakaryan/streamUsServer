@@ -88,7 +88,7 @@ public class PostServiceImpl implements PostService {
         return createSuccessResponse();
     }
 
-    @Transactional
+  /*  @Transactional
     public void deletePost(HideItemRequestDto itemRequestDto) {
         if (!jwtUtil.isTokenValid(itemRequestDto.getAccessToken())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
@@ -120,6 +120,84 @@ public class PostServiceImpl implements PostService {
         } else {
             mediaItemRepository.deleteByVideoUrl(itemRequestDto.getItemUrl());
         }
+    }  */
+
+    @Transactional
+    public void deletePost(HideItemRequestDto itemRequestDto) {
+        if (!jwtUtil.isTokenValid(itemRequestDto.getAccessToken())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to delete items");
+        }
+        UserProfile user = userProfileService.findById(itemRequestDto.getUserId())
+                .orElseThrow(() -> new UserNotFoundException(itemRequestDto.getUserId().toString()));
+
+        Long targetId = itemRequestDto.getPostId();
+        MediaItem mediaItem = null;
+        Post post = null;
+
+        // 1. Сначала проверяем, пришёл ли ID медиафайла (из сетки профиля)
+        if (targetId != null) {
+            mediaItem = mediaItemRepository.findById(targetId).orElse(null);
+        }
+
+        // Если по ID не нашли — пробуем найти по URL (photo или video)
+        if (mediaItem == null && itemRequestDto.getItemUrl() != null) {
+            if (ImageType.PHOTO.name().equalsIgnoreCase(itemRequestDto.getType())) {
+                mediaItem = mediaItemRepository.findByImageUrl(itemRequestDto.getItemUrl());
+            } else {
+                mediaItem = mediaItemRepository.findByVideoUrl(itemRequestDto.getItemUrl());
+            }
+        }
+
+        if (mediaItem != null) {
+            post = mediaItem.getPost();
+        } else if (targetId != null) {
+            // 2. Иначе это удаление целого поста из ленты новостей (передан postId)
+            post = findById(targetId)
+                    .orElseThrow(() -> new PostNotFoundException(targetId));
+        }
+
+        if (post == null) {
+            throw new PostNotFoundException(targetId);
+        }
+
+        // Проверка прав владельца поста
+        if (post.getAccount() != null && !post.getAccount().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only delete your own posts");
+        }
+
+        if (mediaItem != null) {
+            // Удаляем конкретное фото или видео из поста
+            List<MediaItem> mediaList = post.getMediaItem();
+            if (mediaList != null) {
+                mediaList.remove(mediaItem);
+            }
+            mediaItem.setPost(null);
+            mediaItemRepository.delete(mediaItem);
+
+            boolean hasRemainingMedia = mediaList != null && !mediaList.isEmpty();
+            boolean hasText = post.getPostText() != null && !post.getPostText().trim().isEmpty();
+
+            if (hasRemainingMedia || hasText) {
+                postRepository.save(post);
+            } else {
+                deletePostWithDependencies(post);
+            }
+        } else {
+            // Удаляем весь пост целиком (из ленты новостей)
+            deletePostWithDependencies(post);
+        }
+    }
+
+    private void deletePostWithDependencies(Post post) {
+        commentService.deleteAll(commentRepository.findByPostId(post.getId()));
+        notificationService.deleteAllByPost(post);
+        // Если у вас есть репозиторий лайков (например, likeRepository), добавьте сюда:
+        // likeRepository.deleteByPostId(post.getId());
+        if (post.getMediaItem() != null && !post.getMediaItem().isEmpty()) {
+            mediaItemRepository.deleteAll(post.getMediaItem());
+            post.getMediaItem().clear();
+        }
+        postRepository.delete(post);
     }
 
     @Transactional
