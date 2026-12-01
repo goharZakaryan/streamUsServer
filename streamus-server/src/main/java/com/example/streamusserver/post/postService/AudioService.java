@@ -9,7 +9,7 @@ public interface AudioService {
     List<AudioItemResponseDto> getUserAudios(Long id);
 
     // внутри AudioServiceImpl:
-    List<AudioItemResponseDto> searchAudios(String query);
+    List<AudioItemResponseDto> searchAudios(String query, Long userId);
 
     List<AudioItemResponseDto> getAudios();
 

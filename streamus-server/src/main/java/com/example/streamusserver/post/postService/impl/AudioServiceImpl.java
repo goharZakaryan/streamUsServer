@@ -20,6 +20,10 @@ import java.util.Optional;
 import org.springframework.data.domain.PageRequest;
 import java.util.Collections;
 
+import com.example.streamusserver.repository.UserBlockRepository;
+import java.util.HashSet;
+import java.util.Set;
+
 @Service
 @RequiredArgsConstructor
 public class AudioServiceImpl implements AudioService {
@@ -27,6 +31,8 @@ public class AudioServiceImpl implements AudioService {
     private final AudioItemMapper audioItemMapper;
     private final UserProfileService userProfileService;
     private final UserAudioRepository userAudioRepository;
+
+    private final UserBlockRepository userBlockRepository;
 
    /* @Override
     public List<AudioItemResponseDto> getUserAudios(Long id) {
@@ -113,8 +119,8 @@ public class AudioServiceImpl implements AudioService {
         }
     }
 
-    @Override
-    public List<AudioItemResponseDto> searchAudios(String query) {
+   /* @Override
+    public List<AudioItemResponseDto> searchAudios(String query, Long userId) {
         if (query == null || query.trim().isEmpty()) {
             return Collections.emptyList();
         }
@@ -125,6 +131,46 @@ public class AudioServiceImpl implements AudioService {
 
         java.util.LinkedHashMap<String, Audio> uniqueByName = new java.util.LinkedHashMap<>();
         for (Audio audio : found) {
+            String key = audio.getSelectedAudioFileName() != null
+                    ? audio.getSelectedAudioFileName().trim().toLowerCase()
+                    : String.valueOf(audio.getId());
+            uniqueByName.putIfAbsent(key, audio);
+        }
+
+        return audioItemMapper.toDtoList(new java.util.ArrayList<>(uniqueByName.values()));
+    }  */
+
+    @Override
+    public List<AudioItemResponseDto> searchAudios(String query, Long userId) {
+        if (query == null || query.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Audio> found = audioRepository.findBySelectedAudioFileNameContainingIgnoreCase(
+                query.trim(),
+                PageRequest.of(0, 50)
+        );
+
+        Set<Long> blockedUserIds = (userId != null)
+                ? new HashSet<>(userBlockRepository.findAllBlockedUserIds(userId))
+                : Collections.emptySet();
+
+        java.util.LinkedHashMap<String, Audio> uniqueByName = new java.util.LinkedHashMap<>();
+        for (Audio audio : found) {
+            if (!blockedUserIds.isEmpty()) {
+                Long ownerId = null;
+                if (audio.getUserProfile() != null) {
+                    ownerId = audio.getUserProfile().getId();
+                } else if (audio.getMedia() != null
+                        && audio.getMedia().getPost() != null
+                        && audio.getMedia().getPost().getAccount() != null) {
+                    ownerId = audio.getMedia().getPost().getAccount().getId();
+                }
+
+                if (ownerId != null && blockedUserIds.contains(ownerId)) {
+                    continue;
+                }
+            }
+
             String key = audio.getSelectedAudioFileName() != null
                     ? audio.getSelectedAudioFileName().trim().toLowerCase()
                     : String.valueOf(audio.getId());
