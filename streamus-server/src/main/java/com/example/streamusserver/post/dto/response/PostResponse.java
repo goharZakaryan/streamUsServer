@@ -20,12 +20,22 @@ public class PostResponse {
     private UserProfile owner;
     private int isAnonymous;
 
+    private int allowComments = 1;
+
     public int getIsAnonymous() {
         return isAnonymous;
     }
 
     public void setIsAnonymous(int isAnonymous) {
         this.isAnonymous = isAnonymous;
+    }
+
+    public int getAllowComments() {
+        return allowComments;
+    }
+
+    public void setAllowComments(int allowComments) {
+        this.allowComments = allowComments;
     }
 
     private List<MediaItemResponseDto> mediaItem;

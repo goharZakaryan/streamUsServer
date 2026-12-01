@@ -24,6 +24,7 @@ public class PostMapper {
         }
 
         response.setCommentsCount(post.getCommentsCount());
+        response.setAllowComments(post.getAllowComments()); // <-- СЮДА (строка 26)
         response.setLikeCount(post.getLikes().size());
         response.setMediaItem(MediaItemMapper.convertToMediaItemDTO(post.getMediaItem()));
 

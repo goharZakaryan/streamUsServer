@@ -41,6 +41,9 @@ public class Post {
     private Media media;
     private String fromUserPhotoUrl;
 
+    @Column(name = "allow_comments", columnDefinition = "int default 1")
+    private Integer allowComments = 1;
+
     private String videoImgUrl;
     private String videoUrl;
     private LocalDate createdAt;
@@ -58,6 +61,14 @@ public class Post {
 
     public void setIsAnonymous(Integer isAnonymous) {
         this.isAnonymous = isAnonymous != null ? isAnonymous : 0;
+    }
+
+    public int getAllowComments() {
+        return allowComments != null ? allowComments : 1;
+    }
+
+    public void setAllowComments(Integer allowComments) {
+        this.allowComments = allowComments != null ? allowComments : 1;
     }
 
     // Add getter and setter for comments

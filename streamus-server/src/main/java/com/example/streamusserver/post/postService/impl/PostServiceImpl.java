@@ -171,6 +171,8 @@ public class PostServiceImpl implements PostService {
 
         Post post = new Post();
 
+        post.setAllowComments(postRequest.getAllowComments());
+
         post.setAccount(authenticatedUser);
         post.setPostText(postRequest.getPostText());
         post.setAccount(authenticatedUser);
@@ -217,6 +219,9 @@ public class PostServiceImpl implements PostService {
 
         Post post = new Post();
         post.setAccount(user);
+
+        post.setAllowComments(postRequest.getAllowComments());
+
         post.setPostText(postRequest.getPostText());
         post.setCreatedAt(LocalDate.now());
 
