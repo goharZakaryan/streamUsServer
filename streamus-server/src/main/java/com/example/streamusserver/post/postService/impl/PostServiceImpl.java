@@ -50,6 +50,7 @@ import java.util.stream.Collectors;
 
 import com.example.streamusserver.post.dto.request.BoostRequestDto;
 import java.time.LocalDateTime;
+import org.springframework.scheduling.annotation.Scheduled;
 
 @Service
 @RequiredArgsConstructor
@@ -73,6 +74,8 @@ public class PostServiceImpl implements PostService {
     // В поля PostServiceImpl:
     private final Map<Long, BoostInfo> activeBoosts = new ConcurrentHashMap<>();
 
+    private volatile boolean boostsLoaded = false;
+
     @Transactional
     @Override
     public PostResponseDto editPost(PostRequestDto postRequest) {
@@ -95,6 +98,80 @@ public class PostServiceImpl implements PostService {
             this.postId = postId;
             this.boostLevel = boostLevel;
             this.expiresAt = expiresAt;
+        }
+    }
+
+    private Path getBoostsFilePath() {
+        return Paths.get(uploadDir).toAbsolutePath().normalize().resolve("active_boosts.txt");
+    }
+
+    private synchronized void ensureBoostsLoaded() {
+        if (boostsLoaded) return;
+        boostsLoaded = true;
+
+        Path filePath = getBoostsFilePath();
+        if (!Files.exists(filePath)) return;
+
+        try {
+            LocalDateTime now = LocalDateTime.now();
+            List<String> lines = Files.readAllLines(filePath);
+            boolean removedExpired = false;
+
+            for (String line : lines) {
+                if (line == null || line.trim().isEmpty()) continue;
+                String[] parts = line.trim().split("\\|");
+                if (parts.length != 3) continue;
+
+                Long postId = Long.parseLong(parts[0]);
+                int level = Integer.parseInt(parts[1]);
+                LocalDateTime expiresAt = LocalDateTime.parse(parts[2]);
+
+                if (expiresAt.isAfter(now)) {
+                    activeBoosts.put(postId, new BoostInfo(postId, level, expiresAt));
+                } else {
+                    removedExpired = true;
+                }
+            }
+
+            if (removedExpired) {
+                saveBoostsToFile();
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to load active boosts: " + e.getMessage());
+        }
+    }
+
+    private synchronized void saveBoostsToFile() {
+        try {
+            Path filePath = getBoostsFilePath();
+            Files.createDirectories(filePath.getParent());
+
+            List<String> lines = new ArrayList<>();
+            for (BoostInfo info : activeBoosts.values()) {
+                lines.add(info.postId + "|" + info.boostLevel + "|" + info.expiresAt.toString());
+            }
+            Files.write(filePath, lines);
+        } catch (IOException e) {
+            System.err.println("Failed to save active boosts: " + e.getMessage());
+        }
+    }
+
+    @Scheduled(fixedRate = 60000) // проверка каждую минуту
+    public void cleanupExpiredBoosts() {
+        ensureBoostsLoaded();
+        if (activeBoosts.isEmpty()) return;
+
+        LocalDateTime now = LocalDateTime.now();
+        boolean removed = activeBoosts.entrySet().removeIf(entry -> {
+            boolean expired = !entry.getValue().expiresAt.isAfter(now);
+            if (expired) {
+                System.out.println("BOOST_EXPIRED: postId=" + entry.getKey());
+            }
+            return expired;
+        });
+
+        if (removed) {
+            saveBoostsToFile();
         }
     }
 
@@ -140,6 +217,7 @@ public class PostServiceImpl implements PostService {
                 level,
                 LocalDateTime.now().plusDays(days)
         ));
+        saveBoostsToFile();
 
         PostResponseDto response = new PostResponseDto();
         response.setError(false);
@@ -536,9 +614,12 @@ public class PostServiceImpl implements PostService {
         // Обычные посты всегда: свежие сверху, старые снизу
         feedDtos.sort((a, b) -> Long.compare(b.getId(), a.getId()));
 
-        // Очищаем истёкшие бусты
+        ensureBoostsLoaded();
+
         LocalDateTime now = LocalDateTime.now();
-        activeBoosts.entrySet().removeIf(entry -> !entry.getValue().expiresAt.isAfter(now));
+        if (activeBoosts.entrySet().removeIf(entry -> !entry.getValue().expiresAt.isAfter(now))) {
+            saveBoostsToFile();
+        }
 
         List<PostResponse> finalFeed;
         if (activeBoosts.isEmpty()) {
@@ -600,7 +681,6 @@ public class PostServiceImpl implements PostService {
 
         response.setError(false);
         response.setItems(finalFeed);
-        System.out.println("FEED_IDS: " + finalFeed.stream().map(PostResponse::getId).collect(Collectors.toList()));
         response.setNotification(notificationService.notificationExists(request.getAccountId()));
         response.setViewMore(items.size() >= request.getLimit());
 
