@@ -31,6 +31,9 @@ public class GuestsServiceImpl implements GuestsService {
     @Autowired
     private JwtUtil jwtUtil;
 
+    private static final java.time.format.DateTimeFormatter GUEST_TIME_FORMATTER =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"); // или "dd.MM.yyyy HH:mm" / "yyyy-MM-dd HH:mm:ss"
+
     @Override
     public GuestsResponse getGuests(GuestsRequest request) {
         GuestsResponse response = new GuestsResponse();
@@ -122,7 +125,8 @@ public class GuestsServiceImpl implements GuestsService {
         guest.setGuestTo(guestToProfile);
         guest.setGuestUserId(guestUserProfile);
         guest.setViewed(false);
-        guest.setTimeAgo(LocalDateTime.now().toString());
+     //   guest.setTimeAgo(LocalDateTime.now().toString());
+        guest.setTimeAgo(LocalDateTime.now().format(GUEST_TIME_FORMATTER));
 
         if (isGhost) {
             guest.setGuestUserUsername("");

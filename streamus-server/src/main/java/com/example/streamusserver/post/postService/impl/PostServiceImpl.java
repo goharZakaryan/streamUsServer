@@ -590,6 +590,44 @@ public class PostServiceImpl implements PostService {
     }  */
 
 
+
+
+
+    public String saveFile(MultipartFile file, Long accountId) {
+        if (file == null || file.isEmpty()) {
+            return "";
+        }
+
+        try {
+            Path uploadPath = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Files.createDirectories(uploadPath);
+
+            String fileName = System.currentTimeMillis() + "_" + accountId + "_" + file.getOriginalFilename();
+            Path targetLocation = uploadPath.resolve(fileName);
+
+            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+
+            return fileName;
+        } catch (IOException ex) {
+            throw new RuntimeException("Could not store file " + file.getOriginalFilename(), ex);
+        }
+    }
+
+    public boolean updateRepost(Long itemId, String userId) {
+        Post item = postRepository.findById(itemId).orElse(null);
+        if (item != null) {
+            item.setRePostsCount(item.getRePostsCount() + 1);
+            postRepository.save(item);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public List<MediaItemDTO> getAllSongs() {
+        return MediaItemMapper.convertToMediaItemDTOList(mediaItemRepository.findByType(ImageType.MUSIC));
+    }
+
     @Override
     @Transactional(readOnly = true)
     public StreamResponseDto getItems(StreamRequestDto request) {
@@ -689,42 +727,6 @@ public class PostServiceImpl implements PostService {
         }
 
         return response;
-    }
-
-
-    public String saveFile(MultipartFile file, Long accountId) {
-        if (file == null || file.isEmpty()) {
-            return "";
-        }
-
-        try {
-            Path uploadPath = Paths.get(uploadDir).toAbsolutePath().normalize();
-            Files.createDirectories(uploadPath);
-
-            String fileName = System.currentTimeMillis() + "_" + accountId + "_" + file.getOriginalFilename();
-            Path targetLocation = uploadPath.resolve(fileName);
-
-            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
-
-            return fileName;
-        } catch (IOException ex) {
-            throw new RuntimeException("Could not store file " + file.getOriginalFilename(), ex);
-        }
-    }
-
-    public boolean updateRepost(Long itemId, String userId) {
-        Post item = postRepository.findById(itemId).orElse(null);
-        if (item != null) {
-            item.setRePostsCount(item.getRePostsCount() + 1);
-            postRepository.save(item);
-            return true;
-        }
-        return false;
-    }
-
-    @Override
-    public List<MediaItemDTO> getAllSongs() {
-        return MediaItemMapper.convertToMediaItemDTOList(mediaItemRepository.findByType(ImageType.MUSIC));
     }
 
     @Transactional(readOnly = true)

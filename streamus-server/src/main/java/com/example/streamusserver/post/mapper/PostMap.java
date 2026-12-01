@@ -34,9 +34,13 @@ public class PostMap {
         for (Post post : posts) {
             PostResponse postResponse = new PostResponse();
             postResponse.setId(post.getId());
-            postResponse.setAllowComments(post.getAllowComments()); // <-- СЮДА (строка 37)
+            postResponse.setAllowComments(post.getAllowComments());
             postResponse.setCommentsCount(post.getCommentsCount());
             postResponse.setIsAnonymous(post.getIsAnonymous());
+
+            if (post.getCreatedAt() != null) {
+                postResponse.setCreatedAt(post.getCreatedAt().toString());
+            }
 
             if (post.getIsAnonymous() == 1) {
                 postResponse.setFromUserUsername("Anonym Post");
