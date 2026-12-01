@@ -65,7 +65,7 @@ public class GuestsServiceImpl implements GuestsService {
         return guestRepository.existsByGuestToAndViewed(guestToProfile, false);
     }
 
-    @Override
+  /*  @Override
     @Transactional
     public Guest saveGuest(GuestSaveRequestDto request) {
         // Validate access token and profiles
@@ -99,6 +99,46 @@ public class GuestsServiceImpl implements GuestsService {
         guest.setOnline(true);
 
         return guestRepository.save(guest);
+    }  */
+
+
+    @Override
+    @Transactional
+    public Guest saveGuest(GuestSaveRequestDto request) {
+        UserProfile guestToProfile = userProfileService.findById(request.getGuestTo())
+                .orElseThrow(() -> new UserNotFoundException("Profile not found"));
+
+        UserProfile guestUserProfile = userProfileService.findById(request.getGuestUserId())
+                .orElseThrow(() -> new UserNotFoundException("Guest profile not found"));
+
+        boolean isGhost = request.getGhost() == 1;
+
+        Optional<Guest> existingGuest = guestRepository.findByGuestToAndGuestUserId(
+                guestToProfile,
+                guestUserProfile
+        );
+
+        Guest guest = existingGuest.orElseGet(Guest::new);
+        guest.setGuestTo(guestToProfile);
+        guest.setGuestUserId(guestUserProfile);
+        guest.setViewed(false);
+        guest.setTimeAgo(LocalDateTime.now().toString());
+
+        if (isGhost) {
+            guest.setGuestUserUsername("");
+            guest.setGuestUserFullname("Ghost");
+            guest.setGuestUserPhoto("");
+            guest.setVerify(0);
+            guest.setVip(0);
+            guest.setOnline(false);
+        } else {
+            guest.setGuestUserUsername(guestUserProfile.getUsername());
+            guest.setGuestUserFullname(guestUserProfile.getFullname());
+            guest.setGuestUserPhoto(guestUserProfile.getPhotoUrl());
+            guest.setOnline(true);
+        }
+
+        return guestRepository.save(guest);
     }
 
     private List<GuestDto> guestsDto(List<Guest> guests) {
@@ -106,20 +146,39 @@ public class GuestsServiceImpl implements GuestsService {
                 .map(guest -> {
                     GuestDto guestDto = new GuestDto();
                     guestDto.setId(guest.getId());
-                    guestDto.setGuestUserPhoto(guest.getGuestUserId().getPhotoUrl());
                     guestDto.setViewed(guest.getViewed());
-                    guestDto.setGuestUserFullname(guest.getGuestUserFullname());
-                    guestDto.setGuestUserUsername(guest.getGuestUserUsername());
-                    guestDto.setGuestTo(guest.getGuestTo().getId()); // Assuming guestTo is a UserProfile
-                    guestDto.setGuestUserId(guest.getGuestUserId().getId()); // Assuming guestUserId is a UserProfile
-                    guestDto.setVerify(guest.getVerify());
-                    guestDto.setVip(guest.getVip());
+                    guestDto.setGuestTo(guest.getGuestTo().getId());
                     guestDto.setTimeAgo(guest.getTimeAgo());
+
+                    boolean isGhost = "Ghost".equals(guest.getGuestUserFullname())
+                            && "".equals(guest.getGuestUserUsername());
+
+                    if (isGhost) {
+                        guestDto.setGhost(1);
+                        guestDto.setGuestUserPhoto("");
+                        guestDto.setGuestUserFullname("Ghost");
+                        guestDto.setGuestUserUsername("");
+                        guestDto.setGuestUserId(0);
+                        guestDto.setVerify(0);
+                        guestDto.setVip(0);
+                    } else {
+                        guestDto.setGhost(0);
+                        guestDto.setGuestUserPhoto(guest.getGuestUserId().getPhotoUrl());
+                        guestDto.setGuestUserFullname(guest.getGuestUserFullname());
+                        guestDto.setGuestUserUsername(guest.getGuestUserUsername());
+                        guestDto.setGuestUserId(guest.getGuestUserId().getId());
+                        guestDto.setVerify(guest.getVerify());
+                        guestDto.setVip(guest.getVip());
+                    }
 
                     return guestDto;
                 })
                 .collect(Collectors.toList());
     }
+
+
+
+
 
 
 }

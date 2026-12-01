@@ -10,4 +10,6 @@ public class GuestSaveRequestDto {
     private long guestTo;
 
     private long guestUserId;
+
+    private int ghost;
 }

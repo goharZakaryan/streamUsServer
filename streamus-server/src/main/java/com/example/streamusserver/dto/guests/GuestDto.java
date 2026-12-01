@@ -14,5 +14,7 @@ public class GuestDto {
     private Boolean online = false;
     private Boolean viewed = false;
 
+    private int ghost;
+
 
 }
