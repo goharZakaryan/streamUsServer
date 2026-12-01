@@ -70,7 +70,7 @@ public class StoryServiceImpl implements StoryService {
         // Get IDs of stories viewed by current user
 
         // Mark each story as viewed or not
-        for (Story story : stories) {
+      /*  for (Story story : stories) {
             int viewersCount = storyViewRepository.findCountByStoryId(story.getId());
             if (viewersCount > 0) {
                 story.setViewed(true);
@@ -78,7 +78,18 @@ public class StoryServiceImpl implements StoryService {
             story.setViewed(false);
 
             story.setViewerCount(viewersCount);
+        }  */
+
+        for (Story story : stories) {
+            int viewersCount = story.getViewedBy() != null ? story.getViewedBy().size() : 0;
+            boolean viewedByMe = story.getViewedBy() != null && story.getViewedBy().stream()
+                    .anyMatch(u -> java.util.Objects.equals(u.getId(), currentUserId));
+
+            story.setViewed(viewedByMe);
+            story.setViewedByCurrentUser(viewedByMe);
+            story.setViewerCount(viewersCount);
         }
+
 
         // Group stories by user
         Map<Long, List<Story>> groupedStories = stories.stream()
