@@ -333,14 +333,11 @@ public class UserProfileServiceImpl implements UserProfileService {
             return searchResponse;
         }
 
-        List<UserProfile> profiles = userProfileRepository
-                .findByUsernameContainingIgnoreCaseOrFullnameContainingIgnoreCase(
-                        query,
-                        query,
-                        PageRequest.of(0, 50)
-                );
-
-        System.out.println("PROFILE SEARCH: query='" + query + "', found=" + profiles.size());
+        List<UserProfile> profiles = userProfileRepository.searchAvailableProfiles(
+                query,
+                searchRequest.getAccountId(), // проверьте имя параметра метода выше (например, request.getAccountId())
+                PageRequest.of(0, 50)
+        );
 
         searchResponse.setItemCount(profiles.size());
         searchResponse.setItems(profiles);

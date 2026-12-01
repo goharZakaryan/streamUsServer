@@ -48,6 +48,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import com.example.streamusserver.repository.UserBlockRepository;
+import java.util.HashSet;
+import java.util.Set;
+
 @Service
 @RequiredArgsConstructor
 public class PostServiceImpl implements PostService {
@@ -67,6 +71,8 @@ public class PostServiceImpl implements PostService {
     private final PostMap postMapper;
     @Autowired
     private CommentService commentService;
+
+    private final UserBlockRepository userBlockRepository;
 
     @Transactional
     @Override
@@ -434,6 +440,37 @@ public class PostServiceImpl implements PostService {
         return response;
     }
 
+    @Override
+    public StreamResponseDto getItems(StreamRequestDto request) {
+        StreamResponseDto response = new StreamResponseDto();
+
+        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
+        }
+
+        int page = (request.getLimit() > 0 && request.getItemId() > 0)
+                ? request.getItemId() / request.getLimit()
+                : 0;
+        Pageable pageable = PageRequest.of(page, request.getLimit());
+
+        List<Post> items = postRepository.findPostsWithoutMusic(
+                request.getAccountId(),
+                MediaType.AUDIO,
+                pageable
+        );
+
+        response.setError(false);
+        response.setItems(postMapper.converttoDto(items));
+        response.setNotification(notificationService.notificationExists(request.getAccountId()));
+        response.setViewMore(items.size() >= request.getLimit());
+
+        if (!items.isEmpty()) {
+            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
+        }
+
+        return response;
+    }
+
     public String saveFile(MultipartFile file, Long accountId) {
         if (file == null || file.isEmpty()) {
             return "";
@@ -458,7 +495,7 @@ public class PostServiceImpl implements PostService {
 
     }
 
-    public StreamResponseDto getItems(StreamRequestDto request) {
+  /*  public StreamResponseDto getItems(StreamRequestDto request) {
         StreamResponseDto response = new StreamResponseDto();
 
         if (!jwtUtil.isTokenValid(request.getAccessToken())) {
@@ -494,7 +531,53 @@ public class PostServiceImpl implements PostService {
         }
 
         return response;
-    }
+    }  */
+
+  /*  public StreamResponseDto getItems(StreamRequestDto request) {
+        StreamResponseDto response = new StreamResponseDto();
+
+        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
+        }
+
+        Pageable pageable = PageRequest.of(0, request.getLimit());
+        List<Post> items;
+
+        if (request.getItemId() == 0) {
+            items = postRepository.findPostsWithoutMusic(request.getAccountId(), MediaType.AUDIO, pageable);
+        } else {
+            items = postRepository.findPostsWithoutMusic(
+                    Long.valueOf(request.getItemId()),
+                    MediaType.AUDIO,
+                    pageable
+            );
+        }
+
+        // Исключаем посты, фото и видео заблокированных пользователей
+        if (false) {
+            Set<Long> blockedUserIds = new HashSet<>(
+                    userBlockRepository.findAllBlockedUserIds(request.getAccountId())
+            );
+
+            if (!blockedUserIds.isEmpty()) {
+                items = items.stream()
+                        .filter(post -> post.getAccount() == null
+                                || !blockedUserIds.contains(post.getAccount().getId()))
+                        .collect(Collectors.toList());
+            }
+        }
+
+        response.setError(false);
+        response.setItems(postMapper.converttoDto(items));
+        response.setNotification(notificationService.notificationExists(request.getAccountId()));
+        response.setViewMore(items.size() >= request.getLimit());
+
+        if (!items.isEmpty()) {
+            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
+        }
+
+        return response;
+    }  */
 
     public boolean updateRepost(Long itemId, String userId) {
         Post item = postRepository.findById(itemId).orElse(null);

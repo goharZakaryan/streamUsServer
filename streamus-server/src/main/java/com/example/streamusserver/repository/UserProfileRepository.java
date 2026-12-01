@@ -25,4 +25,39 @@ public interface UserProfileRepository extends JpaRepository<UserProfile, Long> 
             String fullname,
             Pageable pageable
     );
+
+    // Поиск по строке с исключением заблокированных (в обе стороны)
+    @Query("""
+        SELECT u FROM UserProfile u
+        WHERE (LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%'))
+           OR LOWER(u.fullname) LIKE LOWER(CONCAT('%', :query, '%')))
+          AND u.id <> :currentUserId
+          AND u.id NOT IN (
+              SELECT b.blockedId FROM UserBlock b WHERE b.blockerId = :currentUserId
+          )
+          AND u.id NOT IN (
+              SELECT b.blockerId FROM UserBlock b WHERE b.blockedId = :currentUserId
+          )
+    """)
+    List<UserProfile> searchAvailableProfiles(
+            @Param("query") String query,
+            @Param("currentUserId") Long currentUserId,
+            Pageable pageable
+    );
+
+    // Предзагрузка (preload) списка аккаунтов без заблокированных
+    @Query("""
+        SELECT u FROM UserProfile u
+        WHERE u.id <> :currentUserId
+          AND u.id NOT IN (
+              SELECT b.blockedId FROM UserBlock b WHERE b.blockerId = :currentUserId
+          )
+          AND u.id NOT IN (
+              SELECT b.blockerId FROM UserBlock b WHERE b.blockedId = :currentUserId
+          )
+    """)
+    List<UserProfile> preloadAvailableProfiles(
+            @Param("currentUserId") Long currentUserId,
+            Pageable pageable
+    );
 }

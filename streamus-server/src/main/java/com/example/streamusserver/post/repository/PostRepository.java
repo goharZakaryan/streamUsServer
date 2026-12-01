@@ -12,30 +12,58 @@ import java.util.List;
 
 public interface PostRepository extends JpaRepository<Post, Long> {
     List<Post> findByAccountId(Long userProfileId);
-    @Query("SELECT p FROM Post p WHERE p.id NOT IN " +
-            "(SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId) " +
-            "ORDER BY p.createdAt DESC")
-    List<Post> findAllByOrderByCreatedAtDesc(@Param("userId") Long userId, Pageable pageable);
+
     @Query("""
-    SELECT DISTINCT p FROM Post p
-    WHERE p.id NOT IN (
-        SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId
-    )
-    AND NOT EXISTS (
-        SELECT m FROM p.media m WHERE m.type = :musicType
-    )
-    ORDER BY p.createdAt DESC
-""")
+        SELECT p FROM Post p
+        WHERE p.id NOT IN (
+            SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId
+        )
+        AND p.account.id NOT IN (
+            SELECT b.blockedId FROM UserBlock b WHERE b.blockerId = :userId
+        )
+        AND p.account.id NOT IN (
+            SELECT b.blockerId FROM UserBlock b WHERE b.blockedId = :userId
+        )
+        ORDER BY p.createdAt DESC
+    """)
+    List<Post> findAllByOrderByCreatedAtDesc(@Param("userId") Long userId, Pageable pageable);
+
+    @Query("""
+        SELECT DISTINCT p FROM Post p
+        WHERE p.id NOT IN (
+            SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId
+        )
+        AND p.account.id NOT IN (
+            SELECT b.blockedId FROM UserBlock b WHERE b.blockerId = :userId
+        )
+        AND p.account.id NOT IN (
+            SELECT b.blockerId FROM UserBlock b WHERE b.blockedId = :userId
+        )
+        AND NOT EXISTS (
+            SELECT m FROM p.media m WHERE m.type = :musicType
+        )
+        ORDER BY p.createdAt DESC
+    """)
     List<Post> findPostsWithoutMusic(
             @Param("userId") Long userId,
             @Param("musicType") MediaType musicType,
             Pageable pageable
     );
 
-    @Query("SELECT p FROM Post p WHERE p.id NOT IN " +
-            "(SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId) " +
-            "ORDER BY p.createdAt DESC")
-    List<Post> findByIdLessThanOrderByCreatedAtDesc(Long id, Pageable pageable);
+    @Query("""
+        SELECT p FROM Post p
+        WHERE p.id NOT IN (
+            SELECT h.post.id FROM HidePost h WHERE h.user.id = :userId
+        )
+        AND p.account.id NOT IN (
+            SELECT b.blockedId FROM UserBlock b WHERE b.blockerId = :userId
+        )
+        AND p.account.id NOT IN (
+            SELECT b.blockerId FROM UserBlock b WHERE b.blockedId = :userId
+        )
+        ORDER BY p.createdAt DESC
+    """)
+    List<Post> findByIdLessThanOrderByCreatedAtDesc(@Param("userId") Long id, Pageable pageable);
 
     @Query("""
         SELECT DISTINCT p FROM Post p
