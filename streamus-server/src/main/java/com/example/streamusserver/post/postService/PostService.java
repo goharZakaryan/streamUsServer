@@ -1,11 +1,13 @@
 package com.example.streamusserver.post.postService;
 
 import com.example.streamusserver.dto.MediaItemDTO;
+import com.example.streamusserver.post.dto.request.BoostRequestDto;
 import com.example.streamusserver.post.dto.request.HideItemRequestDto;
 import com.example.streamusserver.post.dto.request.PostRequestDto;
 import com.example.streamusserver.post.dto.request.StreamRequestDto;
 import com.example.streamusserver.post.dto.response.*;
 import com.example.streamusserver.post.model.Post;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -18,6 +20,9 @@ public interface PostService {
     String saveFile(MultipartFile file, Long accountId);
 
     Post updateItem(Post item);
+
+    @Transactional(readOnly = true)
+    PostResponseDto boostPost(BoostRequestDto request);
 
     void deletePost(HideItemRequestDto itemRequestDto);
 

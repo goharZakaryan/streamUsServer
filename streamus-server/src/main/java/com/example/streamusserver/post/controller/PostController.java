@@ -1,6 +1,7 @@
 package com.example.streamusserver.post.controller;
 
 import com.example.streamusserver.dto.MediaItemDTO;
+import com.example.streamusserver.post.dto.request.BoostRequestDto;
 import com.example.streamusserver.post.dto.request.HideItemRequestDto;
 import com.example.streamusserver.post.dto.request.PostRequestDto;
 import com.example.streamusserver.post.dto.request.StreamRequestDto;
@@ -47,6 +48,11 @@ public class PostController {
             @RequestParam(value = "query", required = false) String query,
             @RequestParam(value = "userId", required = false) Long userId) {
         return ResponseEntity.ok(postService.searchVideoPosts(query, userId));
+    }
+
+    @PostMapping("/post/boost")
+    public ResponseEntity<PostResponseDto> boostPost(@RequestBody BoostRequestDto request) {
+        return ResponseEntity.ok(postService.boostPost(request));
     }
 
 

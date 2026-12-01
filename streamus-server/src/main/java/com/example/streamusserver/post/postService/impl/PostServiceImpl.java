@@ -44,10 +44,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
-import java.util.Collections;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+
+import com.example.streamusserver.post.dto.request.BoostRequestDto;
+import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
@@ -68,6 +70,8 @@ public class PostServiceImpl implements PostService {
     @Autowired
     private CommentService commentService;
     private final UserBlockRepository userBlockRepository;
+    // В поля PostServiceImpl:
+    private final Map<Long, BoostInfo> activeBoosts = new ConcurrentHashMap<>();
 
     @Transactional
     @Override
@@ -80,6 +84,68 @@ public class PostServiceImpl implements PostService {
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
 
         return createSuccessResponse();
+    }
+
+    private static class BoostInfo {
+        final Long postId;
+        final int boostLevel; // 1 = Start ($1/$7), 2 = Pro ($10/$70)
+        final LocalDateTime expiresAt;
+
+        BoostInfo(Long postId, int boostLevel, LocalDateTime expiresAt) {
+            this.postId = postId;
+            this.boostLevel = boostLevel;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public PostResponseDto boostPost(BoostRequestDto request) {
+        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
+            return createErrorResponse("Invalid access token");
+        }
+
+        userProfileService.findById(request.getAccountId())
+                .orElseThrow(() -> new UserNotFoundException("User not found"));
+
+        Post post = null;
+        MediaItem mediaItem = null;
+
+        if (request.getItemId() != null) {
+            mediaItem = mediaItemRepository.findById(request.getItemId()).orElse(null);
+        }
+        if (mediaItem == null && request.getItemUrl() != null) {
+            if (ImageType.PHOTO.name().equalsIgnoreCase(request.getType())) {
+                mediaItem = mediaItemRepository.findByImageUrl(request.getItemUrl());
+            } else {
+                mediaItem = mediaItemRepository.findByVideoUrl(request.getItemUrl());
+            }
+        }
+
+        if (mediaItem != null) {
+            post = mediaItem.getPost();
+        } else if (request.getItemId() != null) {
+            post = postRepository.findById(request.getItemId()).orElse(null);
+        }
+
+        if (post == null) {
+            throw new PostNotFoundException(request.getItemId());
+        }
+
+        int level = request.getBoostLevel() >= 2 ? 2 : 1;
+        int days = request.getDays() >= 7 ? 7 : 1;
+
+        activeBoosts.put(post.getId(), new BoostInfo(
+                post.getId(),
+                level,
+                LocalDateTime.now().plusDays(days)
+        ));
+
+        PostResponseDto response = new PostResponseDto();
+        response.setError(false);
+        response.setMessage("Post boosted");
+        response.setPostId(post.getId());
+        return response;
     }
 
     @Transactional
@@ -336,7 +402,7 @@ public class PostServiceImpl implements PostService {
         return response;
     }
 
-    @Override
+   /* @Override
     public StreamResponseDto getItems(StreamRequestDto request) {
         StreamResponseDto response = new StreamResponseDto();
 
@@ -365,7 +431,186 @@ public class PostServiceImpl implements PostService {
         }
 
         return response;
+    }  */
+
+  /*  @Override
+    @Transactional(readOnly = true)
+    public StreamResponseDto getItems(StreamRequestDto request) {
+        StreamResponseDto response = new StreamResponseDto();
+
+        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
+        }
+
+        int page = (request.getLimit() > 0 && request.getItemId() > 0)
+                ? request.getItemId() / request.getLimit()
+                : 0;
+        Pageable pageable = PageRequest.of(page, request.getLimit());
+
+        List<Post> items = postRepository.findPostsWithoutMusic(
+                request.getAccountId(),
+                MediaType.AUDIO,
+                pageable
+        );
+
+        List<PostResponse> feedDtos = postMapper.converttoDto(items);
+
+        // Очищаем истёкшие бусты
+        LocalDateTime now = LocalDateTime.now();
+        activeBoosts.entrySet().removeIf(entry -> !entry.getValue().expiresAt.isAfter(now));
+
+        List<PostResponse> finalFeed;
+        if (activeBoosts.isEmpty()) {
+            finalFeed = feedDtos;
+        } else {
+            List<Post> boostedPosts = postRepository.findAllById(activeBoosts.keySet());
+            List<PostResponse> proBoosts = new ArrayList<>();   // $10 / $70
+            List<PostResponse> startBoosts = new ArrayList<>(); // $1 / $7
+
+            for (Post bp : boostedPosts) {
+                BoostInfo info = activeBoosts.get(bp.getId());
+                if (info == null) continue;
+
+                List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(bp));
+                if (!converted.isEmpty()) {
+                    if (info.boostLevel >= 2) {
+                        proBoosts.add(converted.get(0));
+                    } else {
+                        startBoosts.add(converted.get(0));
+                    }
+                }
+            }
+
+            finalFeed = new ArrayList<>();
+            int proIndex = 0;
+            int startIndex = 0;
+
+            for (int i = 0; i < feedDtos.size(); i++) {
+                finalFeed.add(feedDtos.get(i));
+
+                int position = i + 1;
+                if (!proBoosts.isEmpty() && position % 3 == 0) {
+                    finalFeed.add(proBoosts.get(proIndex % proBoosts.size()));
+                    proIndex++;
+                } else if (!startBoosts.isEmpty() && position % 6 == 0) {
+                    finalFeed.add(startBoosts.get(startIndex % startBoosts.size()));
+                    startIndex++;
+                }
+            }
+        }
+
+        response.setError(false);
+        response.setItems(finalFeed);
+        response.setNotification(notificationService.notificationExists(request.getAccountId()));
+        response.setViewMore(items.size() >= request.getLimit());
+
+        if (!items.isEmpty()) {
+            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
+        }
+
+        return response;
+    }  */
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public StreamResponseDto getItems(StreamRequestDto request) {
+        StreamResponseDto response = new StreamResponseDto();
+
+        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
+        }
+
+        int page = (request.getLimit() > 0 && request.getItemId() > 0)
+                ? request.getItemId() / request.getLimit()
+                : 0;
+        Pageable pageable = PageRequest.of(page, request.getLimit());
+
+        List<Post> items = postRepository.findPostsWithoutMusic(
+                request.getAccountId(),
+                MediaType.AUDIO,
+                pageable
+        );
+
+        List<PostResponse> feedDtos = postMapper.converttoDto(items);
+        // Обычные посты всегда: свежие сверху, старые снизу
+        feedDtos.sort((a, b) -> Long.compare(b.getId(), a.getId()));
+
+        // Очищаем истёкшие бусты
+        LocalDateTime now = LocalDateTime.now();
+        activeBoosts.entrySet().removeIf(entry -> !entry.getValue().expiresAt.isAfter(now));
+
+        List<PostResponse> finalFeed;
+        if (activeBoosts.isEmpty()) {
+            finalFeed = feedDtos;
+        } else {
+            List<Post> boostedPosts = postRepository.findAllById(activeBoosts.keySet());
+            List<PostResponse> proBoosts = new ArrayList<>();   // $10 / $70
+            List<PostResponse> startBoosts = new ArrayList<>(); // $1 / $7
+
+            for (Post bp : boostedPosts) {
+                BoostInfo info = activeBoosts.get(bp.getId());
+                if (info == null) continue;
+
+                List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(bp));
+                if (!converted.isEmpty()) {
+                    if (info.boostLevel >= 2) {
+                        proBoosts.add(converted.get(0));
+                    } else {
+                        startBoosts.add(converted.get(0));
+                    }
+                }
+            }
+
+            // Оставляем в обычном потоке только НЕ-бустнутые посты,
+            // чтобы оригинал не шёл рядом со своей буст-копией
+            List<PostResponse> regularDtos = new ArrayList<>();
+            for (PostResponse dto : feedDtos) {
+                if (!activeBoosts.containsKey(dto.getId())) {
+                    regularDtos.add(dto);
+                }
+            }
+            if (regularDtos.isEmpty()) {
+                regularDtos = feedDtos;
+            }
+
+            finalFeed = new ArrayList<>();
+            int proIndex = 0;
+            int startIndex = 0;
+            int sinceLastBoost = 0;
+
+            int proInterval = 6;   // через каждые 6 обычных постов ($10 / $70)
+            int startInterval = 8; // через каждые 8 обычных постов ($1 / $7)
+
+            for (PostResponse postDto : regularDtos) {
+                finalFeed.add(postDto);
+                sinceLastBoost++;
+
+                if (!proBoosts.isEmpty() && sinceLastBoost >= proInterval) {
+                    finalFeed.add(proBoosts.get(proIndex % proBoosts.size()));
+                    proIndex++;
+                    sinceLastBoost = 0;
+                } else if (!startBoosts.isEmpty() && sinceLastBoost >= startInterval) {
+                    finalFeed.add(startBoosts.get(startIndex % startBoosts.size()));
+                    startIndex++;
+                    sinceLastBoost = 0;
+                }
+            }
+        }
+
+        response.setError(false);
+        response.setItems(finalFeed);
+        System.out.println("FEED_IDS: " + finalFeed.stream().map(PostResponse::getId).collect(Collectors.toList()));
+        response.setNotification(notificationService.notificationExists(request.getAccountId()));
+        response.setViewMore(items.size() >= request.getLimit());
+
+        if (!items.isEmpty()) {
+            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
+        }
+
+        return response;
     }
+
 
     public String saveFile(MultipartFile file, Long accountId) {
         if (file == null || file.isEmpty()) {
