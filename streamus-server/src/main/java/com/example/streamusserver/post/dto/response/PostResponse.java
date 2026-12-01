@@ -18,6 +18,15 @@ public class PostResponse {
     private String previewImgUrl;
     private int commentsCount;
     private UserProfile owner;
+    private int isAnonymous;
+
+    public int getIsAnonymous() {
+        return isAnonymous;
+    }
+
+    public void setIsAnonymous(int isAnonymous) {
+        this.isAnonymous = isAnonymous;
+    }
 
     private List<MediaItemResponseDto> mediaItem;
 

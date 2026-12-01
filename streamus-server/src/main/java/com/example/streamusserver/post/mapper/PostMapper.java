@@ -9,14 +9,28 @@ public class PostMapper {
     public static PostResponse mapToDto(Post post) {
         PostResponse response = new PostResponse();
 
-        response.setFromUserUsername(post.getAccount().getUsername());
-        response.setFromUserPhotoUrl(post.getAccount().getPhotoUrl());
-        response.setOwner(post.getAccount());
+        response.setIsAnonymous(post.getIsAnonymous());
+
+        if (post.getIsAnonymous() == 1) {
+            response.setFromUserUsername("Anonym Post");
+            response.setFromUserPhotoUrl("");
+            response.setFromUserId(0L);
+            response.setOwner(null);
+        } else {
+            response.setFromUserUsername(post.getAccount().getUsername());
+            response.setFromUserPhotoUrl(post.getAccount().getPhotoUrl());
+            response.setOwner(post.getAccount());
+            response.setFromUserId(post.getFromUserId());
+        }
+
         response.setCommentsCount(post.getCommentsCount());
         response.setLikeCount(post.getLikes().size());
-        response.setFromUserId(post.getFromUserId());
         response.setMediaItem(MediaItemMapper.convertToMediaItemDTO(post.getMediaItem()));
-        response.setPreviewImgUrl(post.getMediaItem().get(0).getImageUrl());
+
+        if (post.getMediaItem() != null && !post.getMediaItem().isEmpty()) {
+            response.setPreviewImgUrl(post.getMediaItem().get(0).getImageUrl());
+        }
+
         response.setTimeAgo(response.getTimeAgo());
         return response;
     }

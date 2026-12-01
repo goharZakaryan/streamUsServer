@@ -173,8 +173,11 @@ public class PostServiceImpl implements PostService {
 
         post.setAccount(authenticatedUser);
         post.setPostText(postRequest.getPostText());
+        post.setAccount(authenticatedUser);
+        post.setPostText(postRequest.getPostText());
         post.setVideoUrl(postRequest.getVideoUrl());
         post.setVideoImgUrl(postRequest.getVideoImgUrl());
+        post.setIsAnonymous(postRequest.getIsAnonymous());
 
         List<MediaItem> postImages = postRequest.getMediaItems().stream()
                 .map(imageUrl -> {

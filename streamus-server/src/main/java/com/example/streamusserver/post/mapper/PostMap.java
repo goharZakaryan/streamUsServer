@@ -35,9 +35,18 @@ public class PostMap {
             PostResponse postResponse = new PostResponse();
             postResponse.setId(post.getId());
             postResponse.setCommentsCount(post.getCommentsCount());
-            postResponse.setFromUserUsername(post.getAccount().getFullname());
-            postResponse.setFromUserPhotoUrl(post.getAccount().getPhotoUrl());
-            postResponse.setFromUserId(post.getAccount().getId());
+            postResponse.setIsAnonymous(post.getIsAnonymous());
+
+            if (post.getIsAnonymous() == 1) {
+                postResponse.setFromUserUsername("Anonym Post");
+                postResponse.setFromUserPhotoUrl("");
+                postResponse.setFromUserId(0L);
+            } else {
+                postResponse.setFromUserUsername(post.getAccount().getFullname());
+                postResponse.setFromUserPhotoUrl(post.getAccount().getPhotoUrl());
+                postResponse.setFromUserId(post.getAccount().getId());
+            }
+
             postResponse.setPostText(post.getPostText());
             postResponse.setMediaItem(mediaItemMapper.convertToMediaItemDTO(post.getMediaItem()));
             postResponses.add(postResponse);

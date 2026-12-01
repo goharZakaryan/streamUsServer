@@ -8,8 +8,17 @@ public class PostResponseDto {
     private long postId;
     private Map<String, String> images;
     private String videoUrl;
+    private int isAnonymous;
 
     public PostResponseDto() {
+    }
+
+    public int getIsAnonymous() {
+        return isAnonymous;
+    }
+
+    public void setIsAnonymous(int isAnonymous) {
+        this.isAnonymous = isAnonymous;
     }
 
     public PostResponseDto(boolean error, String message, long postId, Map<String, String> images, String videoUrl) {

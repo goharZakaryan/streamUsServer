@@ -49,6 +49,17 @@ public class Post {
     private List<Comment> comments = new ArrayList<>();
     private int commentsCount;
 
+    @Column(name = "is_anonymous")
+    private Integer isAnonymous = 0;
+
+    public int getIsAnonymous() {
+        return isAnonymous != null ? isAnonymous : 0;
+    }
+
+    public void setIsAnonymous(Integer isAnonymous) {
+        this.isAnonymous = isAnonymous != null ? isAnonymous : 0;
+    }
+
     // Add getter and setter for comments
     public List<Comment> getComments() {
         return comments;

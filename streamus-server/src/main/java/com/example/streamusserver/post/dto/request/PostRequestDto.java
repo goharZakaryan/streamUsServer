@@ -22,6 +22,15 @@ public class PostRequestDto {
     private List<MediaItem> mediaItems;
     private String videoImgUrl;
     private String videoUrl;
+    private int isAnonymous;
+
+    public int getIsAnonymous() {
+        return isAnonymous;
+    }
+
+    public void setIsAnonymous(int isAnonymous) {
+        this.isAnonymous = isAnonymous;
+    }
 
 
     public long getAccountId() {
