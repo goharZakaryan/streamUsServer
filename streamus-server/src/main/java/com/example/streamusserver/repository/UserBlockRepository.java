@@ -23,4 +23,7 @@ public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
         SELECT b.blockerId FROM UserBlock b WHERE b.blockedId = :userId
     """)
     List<Long> findAllBlockedUserIds(@Param("userId") Long userId);
+
+    @Query("SELECT b.blockedId FROM UserBlock b WHERE b.blockerId = :blockerId ORDER BY b.createdAt DESC")
+    List<Long> findBlockedIdsByBlockerId(@Param("blockerId") Long blockerId);
 }

@@ -44,8 +44,9 @@ public class PostController {
 
     @GetMapping("/posts/search")
     public ResponseEntity<StreamResponseDto> searchVideoPosts(
-            @RequestParam(value = "query", required = false) String query) {
-        return ResponseEntity.ok(postService.searchVideoPosts(query));
+            @RequestParam(value = "query", required = false) String query,
+            @RequestParam(value = "userId", required = false) Long userId) {
+        return ResponseEntity.ok(postService.searchVideoPosts(query, userId));
     }
 
 

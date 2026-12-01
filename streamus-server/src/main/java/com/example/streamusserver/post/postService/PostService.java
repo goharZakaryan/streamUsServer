@@ -13,7 +13,7 @@ import java.util.Optional;
 
 public interface PostService {
 
-    StreamResponseDto searchVideoPosts(String query);
+    StreamResponseDto searchVideoPosts(String query, Long userId);
 
     String saveFile(MultipartFile file, Long accountId);
 
