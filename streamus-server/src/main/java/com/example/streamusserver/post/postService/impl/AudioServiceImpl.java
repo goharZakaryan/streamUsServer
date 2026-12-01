@@ -27,6 +27,11 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class AudioServiceImpl implements AudioService {
+
+    private Long authorId;
+    private String authorName;
+    private String authorAvatarUrl;
+
     private final AudioRepository audioRepository;
     private final AudioItemMapper audioItemMapper;
     private final UserProfileService userProfileService;
@@ -177,7 +182,8 @@ public class AudioServiceImpl implements AudioService {
             uniqueByName.putIfAbsent(key, audio);
         }
 
-        return audioItemMapper.toDtoList(new java.util.ArrayList<>(uniqueByName.values()));
+       // return audioItemMapper.toDtoList(new java.util.ArrayList<>(uniqueByName.values()));
+        return mapWithAuthor(new java.util.ArrayList<>(uniqueByName.values()));
     }
 
     @Transactional
@@ -236,5 +242,29 @@ public class AudioServiceImpl implements AudioService {
                 .stream()
                 .map(UserAudio::getAudio)
                 .toList();
+    }
+
+    private List<AudioItemResponseDto> mapWithAuthor(List<Audio> audios) {
+        List<AudioItemResponseDto> result = new java.util.ArrayList<>();
+        for (Audio audio : audios) {
+            AudioItemResponseDto dto = audioItemMapper.toDto(audio);
+
+            UserProfile author = null;
+            if (audio.getUserProfile() != null) {
+                author = audio.getUserProfile();
+            } else if (audio.getMedia() != null
+                    && audio.getMedia().getPost() != null
+                    && audio.getMedia().getPost().getAccount() != null) {
+                author = audio.getMedia().getPost().getAccount();
+            }
+
+            if (author != null) {
+                dto.setAuthorId(author.getId());
+                dto.setAuthorName(author.getFullname()); // если в UserProfile метод называется иначе (например, getUsername() или getLogin()), подставь его
+                dto.setAuthorAvatarUrl(author.getPhotoUrl()); // или getPhotoUrl() / getAvatarUrl()
+            }
+            result.add(dto);
+        }
+        return result;
     }
 }

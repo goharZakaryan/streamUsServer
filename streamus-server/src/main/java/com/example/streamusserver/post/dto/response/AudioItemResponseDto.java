@@ -5,6 +5,9 @@ public class AudioItemResponseDto {
     private String audioUrl;
     private String selectedAudioFileName;
     private String duration;
+    private Long authorId;
+    private String authorName;
+    private String authorAvatarUrl;
 
     public Long getId() {
         return id;
@@ -36,5 +39,29 @@ public class AudioItemResponseDto {
 
     public void setDuration(String duration) {
         this.duration = duration;
+    }
+
+    public Long getAuthorId() {
+        return authorId;
+    }
+
+    public void setAuthorId(Long authorId) {
+        this.authorId = authorId;
+    }
+
+    public String getAuthorName() {
+        return authorName;
+    }
+
+    public void setAuthorName(String authorName) {
+        this.authorName = authorName;
+    }
+
+    public String getAuthorAvatarUrl() {
+        return authorAvatarUrl;
+    }
+
+    public void setAuthorAvatarUrl(String authorAvatarUrl) {
+        this.authorAvatarUrl = authorAvatarUrl;
     }
 }
