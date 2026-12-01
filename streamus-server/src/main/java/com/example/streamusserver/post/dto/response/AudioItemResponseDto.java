@@ -8,6 +8,13 @@ public class AudioItemResponseDto {
     private Long authorId;
     private String authorName;
     private String authorAvatarUrl;
+    private int likesCount;
+    private boolean liked;
+
+    public long getLikesCount() { return likesCount; }
+    public void setLikesCount(long likesCount) { this.likesCount = (int) likesCount; }
+    public boolean isLiked() { return liked; }
+    public void setLiked(boolean liked) { this.liked = liked; }
 
     public Long getId() {
         return id;

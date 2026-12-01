@@ -183,10 +183,11 @@ public class AudioServiceImpl implements AudioService {
         }
 
        // return audioItemMapper.toDtoList(new java.util.ArrayList<>(uniqueByName.values()));
-        return mapWithAuthor(new java.util.ArrayList<>(uniqueByName.values()));
+     //   return mapWithAuthor(new java.util.ArrayList<>(uniqueByName.values()));
+        return mapWithAuthor(new java.util.ArrayList<>(uniqueByName.values()), userId);
     }
 
-    @Transactional
+  /*  @Transactional
     public LikeResponse likeAudio(Long userId, Long audioId) {
         UserProfile user = userProfileService.findById(userId).orElseThrow();
         Audio audio = audioRepository.findById(audioId).orElseThrow();
@@ -210,6 +211,37 @@ public class AudioServiceImpl implements AudioService {
             userAudioRepository.save(ua);
             return new LikeResponse(true, 0);
         }
+    }  */
+
+    @Transactional
+    public LikeResponse likeAudio(Long userId, Long audioId) {
+        UserProfile user = userProfileService.findById(userId).orElseThrow();
+        Audio audio = audioRepository.findById(audioId).orElseThrow();
+
+        Optional<UserAudio> existing = userAudioRepository.findByUserAndAudio(user, audio);
+        boolean isLiked;
+
+        if (existing.isPresent()) {
+            if (existing.get().isFavorite()) {
+                userAudioRepository.delete(existing.get());
+                userAudioRepository.flush();
+                isLiked = false;
+            } else {
+                existing.get().setFavorite(true);
+                userAudioRepository.save(existing.get());
+                isLiked = true;
+            }
+        } else {
+            UserAudio ua = new UserAudio();
+            ua.setUser(user);
+            ua.setAudio(audio);
+            ua.setFavorite(true);
+            userAudioRepository.save(ua);
+            isLiked = true;
+        }
+
+        long count = userAudioRepository.countByAudioAndFavoriteTrue(audio);
+        return new LikeResponse(isLiked, (int) count);
     }
 
 
@@ -244,7 +276,7 @@ public class AudioServiceImpl implements AudioService {
                 .toList();
     }
 
-    private List<AudioItemResponseDto> mapWithAuthor(List<Audio> audios) {
+  /*  private List<AudioItemResponseDto> mapWithAuthor(List<Audio> audios, Long userId) {
         List<AudioItemResponseDto> result = new java.util.ArrayList<>();
         for (Audio audio : audios) {
             AudioItemResponseDto dto = audioItemMapper.toDto(audio);
@@ -266,5 +298,38 @@ public class AudioServiceImpl implements AudioService {
             result.add(dto);
         }
         return result;
+    }  */
+
+    private List<AudioItemResponseDto> mapWithAuthor(List<Audio> audios, Long currentUserId) {
+        UserProfile currentUser = (currentUserId != null)
+                ? userProfileService.findById(currentUserId).orElse(null)
+                : null;
+
+        List<AudioItemResponseDto> result = new java.util.ArrayList<>();
+        for (Audio audio : audios) {
+            AudioItemResponseDto dto = audioItemMapper.toDto(audio);
+
+            UserProfile author = null;
+            if (audio.getUserProfile() != null) {
+                author = audio.getUserProfile();
+            } else if (audio.getMedia() != null
+                    && audio.getMedia().getPost() != null
+                    && audio.getMedia().getPost().getAccount() != null) {
+                author = audio.getMedia().getPost().getAccount();
+            }
+
+            if (author != null) {
+                dto.setAuthorId(author.getId());
+                dto.setAuthorName(author.getFullname());
+                dto.setAuthorAvatarUrl(author.getPhotoUrl());
+            }
+
+            dto.setLikesCount(userAudioRepository.countByAudioAndFavoriteTrue(audio));
+            dto.setLiked(currentUser != null && userAudioRepository.existsByUserAndAudioAndFavoriteTrue(currentUser, audio));
+
+            result.add(dto);
+        }
+        return result;
     }
+
 }

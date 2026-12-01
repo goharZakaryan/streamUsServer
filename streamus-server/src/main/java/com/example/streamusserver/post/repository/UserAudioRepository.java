@@ -14,4 +14,7 @@ public interface UserAudioRepository extends JpaRepository<UserAudio, Long> {
     List<UserAudio> findByUserAndFavoriteTrue(UserProfile user);
 
     void deleteUserAudioByAudio(Audio audio);
+
+    long countByAudioAndFavoriteTrue(Audio audio);
+    boolean existsByUserAndAudioAndFavoriteTrue(UserProfile user, Audio audio);
 }
