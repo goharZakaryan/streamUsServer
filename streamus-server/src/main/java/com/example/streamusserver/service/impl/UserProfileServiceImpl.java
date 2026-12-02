@@ -687,4 +687,79 @@ public class UserProfileServiceImpl implements UserProfileService {
     public Optional<UserProfile> findById(Long id) {
         return userProfileRepository.findById(id);
     }
+
+    @Override
+    @Transactional
+
+    public Map<String, Object> setPassword(Long accountId,
+                                           String accessToken,
+                                           String currentPassword,
+                                           String newPassword,
+                                           String login) {
+        Map<String, Object> response = new HashMap<>();
+
+        if (accessToken == null || !jwtUtil.isTokenValid(accessToken)) {
+            response.put("error", true);
+            response.put("error_type", 1);
+            return response;
+        }
+
+        UserProfile userProfile = userProfileRepository.findById(accountId).orElse(null);
+        if (userProfile == null) {
+            response.put("error", true);
+            response.put("error_type", 1);
+            return response;
+        }
+
+        String tokenUsername = jwtUtil.extractUsername(accessToken);
+        if (!userProfile.getUsername().equals(tokenUsername)) {
+            response.put("error", true);
+            response.put("error_type", 1);
+            return response;
+        }
+
+        if (newPassword == null || newPassword.length() < 6) {
+            response.put("error", true);
+            response.put("error_type", 1);
+            return response;
+        }
+
+        // Если передан новый login (режим создания логина и пароля)
+        if (login != null && !login.trim().isEmpty()) {
+            String trimmedLogin = login.trim();
+            if (trimmedLogin.length() < 5 || isUsernameTaken(trimmedLogin)) {
+                response.put("error", true);
+                response.put("error_type", 0);
+                return response;
+            }
+
+            userProfile.setUsername(trimmedLogin);
+
+
+
+            userProfile.setPassword(passwordEncoder.encode(newPassword));
+            userProfileRepository.save(userProfile);
+
+            response.put("error", false);
+            return response;
+        }
+
+
+        System.out.println("DEBUG setPassword -> accountId=" + accountId
+                + ", username=" + userProfile.getUsername()
+                + ", currentPassword=" + currentPassword
+                + ", dbPassword=" + userProfile.getPassword());
+        // Обычная смена пароля: проверяем старый пароль
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, userProfile.getPassword())) {
+            // Без error_type, чтобы ChangePasswordFragment показал label_password_old_error
+            response.put("error", true);
+            return response;
+        }
+
+        userProfile.setPassword(passwordEncoder.encode(newPassword));
+        userProfileRepository.save(userProfile);
+
+        response.put("error", false);
+        return response;
+    }
 }

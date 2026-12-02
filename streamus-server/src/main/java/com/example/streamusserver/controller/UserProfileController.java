@@ -1,6 +1,5 @@
 package com.example.streamusserver.controller;
 
-
 import com.example.streamusserver.dto.*;
 import com.example.streamusserver.dto.reduest.FollowersRequestDto;
 import com.example.streamusserver.model.UserProfile;
@@ -13,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
@@ -32,10 +32,23 @@ public class UserProfileController {
         }
         return ResponseEntity.ok(response);
     }  */
+
     @PostMapping("/account/signUp")
     public ResponseEntity<ProfileResponseDto> signUp(@RequestBody ProfileRequestDto profileRequestDto) {
-
         return ResponseEntity.ok(userProfileService.save(profileRequestDto));
+    }
+
+    @PostMapping("/account/setPassword")
+    public ResponseEntity<Object> setPassword(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken,
+            @RequestParam(value = "currentPassword", required = false, defaultValue = "") String currentPassword,
+            @RequestParam("newPassword") String newPassword,
+            @RequestParam(value = "login", required = false, defaultValue = "") String login
+    ) {
+        return ResponseEntity.ok(
+                userProfileService.setPassword(accountId, accessToken, currentPassword, newPassword, login)
+        );
     }
 
     @GetMapping("/account/checkUsername")
@@ -64,7 +77,6 @@ public class UserProfileController {
 //                    .body(new SearchResponse(true, 0, null));
 //        }
 
-
         return ResponseEntity.ok(userProfileService.searchProfilesPreload(request));
     }
 
@@ -76,9 +88,9 @@ public class UserProfileController {
 
     @GetMapping("/account/getProfile")
     public ResponseEntity<ProfileDto> getProfile(@RequestParam("profileId") Long id) {
-
         return ResponseEntity.ok(userProfileService.getProfile(id));
     }
+
     @PostMapping("/profile/followers")
     public ResponseEntity<SearchResponse> getFollowers(@RequestBody FollowersRequestDto requestDto) {
         SearchResponse response = new SearchResponse();
@@ -92,6 +104,7 @@ public class UserProfileController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
         }
     }
+
     @PostMapping("/profile/friends")
     public ResponseEntity<SearchResponse> getFollowings(@RequestBody FollowersRequestDto requestDto) {
         SearchResponse response = new SearchResponse();
@@ -105,6 +118,7 @@ public class UserProfileController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
         }
     }
+
     @GetMapping("/account/confirmEmail")
     public ResponseEntity<Integer> confirmEmail(@RequestParam("confirmEmail") String confirmEmail) {
         try {
@@ -112,7 +126,6 @@ public class UserProfileController {
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             e.printStackTrace();
-            // Return a meaningful error code (e.g., HTTP 500)
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
         }
     }
@@ -120,23 +133,20 @@ public class UserProfileController {
     @GetMapping("/user/media")
     public ResponseEntity<List<MediaItemDTO>> loadMedia(@RequestParam("id") Long id, @RequestParam("mediaType") String mediaType) {
         try {
-            return ResponseEntity.ok(userProfileService.getUserMedia(id,1,30,mediaType));
+            return ResponseEntity.ok(userProfileService.getUserMedia(id, 1, 30, mediaType));
         } catch (Exception e) {
             e.printStackTrace();
-            // Return a meaningful error code (e.g., HTTP 500)
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
         }
     }
 
     @PostMapping("/account/signIn")
     public ResponseEntity<ProfileResponseDto> login(@RequestBody LoginRequestDto loginRequestDto) {
-
         return ResponseEntity.ok(userProfileService.signIn(loginRequestDto));
     }
 
     @PostMapping("/account/authorize")
     public ResponseEntity<ProfileResponseDto> authorize(@RequestBody AuthenticationRequestDto requestDto) {
-
         return ResponseEntity.ok(userProfileService.authorize(requestDto));
     }
 
@@ -146,6 +156,13 @@ public class UserProfileController {
             @RequestParam("accountId") String accountId,
             @RequestParam("accessToken") String accessToken) {
         return ResponseEntity.ok(userProfileService.uploadProfilePic(file, Long.parseLong(accountId), accessToken));
+    }
 
+    @PostMapping("/account/logOut")
+    public ResponseEntity<Object> logOut(
+            @RequestParam(value = "accountId", required = false) Long accountId,
+            @RequestParam(value = "accessToken", required = false) String accessToken
+    ) {
+        return ResponseEntity.ok(Map.of("error", false, "error_code", 0));
     }
 }

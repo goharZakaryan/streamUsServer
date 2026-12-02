@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public interface UserProfileService {
@@ -28,7 +29,7 @@ public interface UserProfileService {
     int confirmEmail(String confirmEmail);
 
     Optional<UserProfile> findByUsername(String username);
-    public Optional<UserProfile> findById(Long id);
+    Optional<UserProfile> findById(Long id);
     ProfileDto getProfile(Long id);
 
     ProfileResponseDto authorize(AuthenticationRequestDto authenticationRequestDto);
@@ -38,4 +39,6 @@ public interface UserProfileService {
 
     boolean isUsernameTaken(String username);
     ProfileSettingsResponseDto updateProfileSettings(ProfileSettingsRequestDto request);
+
+    Map<String, Object> setPassword(Long accountId, String accessToken, String currentPassword, String newPassword, String login);
 }
