@@ -7,7 +7,10 @@ import com.example.streamusserver.mapper.UserProfileMapper;
 import com.example.streamusserver.model.UserProfile;
 import com.example.streamusserver.post.dto.response.UploadResponseDto;
 import com.example.streamusserver.post.mapper.MediaItemMapper;
+import com.example.streamusserver.post.model.Audio;
+import com.example.streamusserver.post.model.Media;
 import com.example.streamusserver.post.model.MediaItem;
+import com.example.streamusserver.post.model.Post;
 import com.example.streamusserver.post.model.enums.ImageType;
 import com.example.streamusserver.post.postService.PostService;
 import com.example.streamusserver.post.repository.MediaItemRepository;
@@ -27,24 +30,40 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.PageRequest;
 import java.util.Collections;
 
+import com.example.streamusserver.post.repository.AudioRepository;
+import com.example.streamusserver.post.repository.CommentRepository;
+import com.example.streamusserver.post.repository.LikeRepository;
+import com.example.streamusserver.post.repository.MediaRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
 
 @Service
 @RequiredArgsConstructor
 public class UserProfileServiceImpl implements UserProfileService {
+
+    private final LikeRepository likeRepository;
+    private final CommentRepository commentRepository;
+    private final AudioRepository audioRepository;
+    private final MediaRepository mediaRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
     private final EmailConfig emailConfig;
     private final MediaItemMapper mediaItemMapper;
     @Autowired
@@ -63,6 +82,9 @@ public class UserProfileServiceImpl implements UserProfileService {
     private final PostRepository postRepository;
 
     @Value("${file.path}")
+    private String uploadDir;
+
+    @Value("${file.path}")
     private String sourceDir;
 
     /**
@@ -75,6 +97,175 @@ public class UserProfileServiceImpl implements UserProfileService {
         // TODO: Implement actual user profile retrieval logic
         // Typically, this would involve getting the current authenticated user from SecurityContextHolder
         return null;
+    }
+
+    @Override
+    @Transactional
+    public void deleteAccountCompletely(Long accountId, String accessToken) {
+        UserProfile user = userProfileRepository.findById(accountId)
+                .orElseThrow(() -> new NoSuchElementException("User not found"));
+
+        // 1. Собираем все URL медиафайлов и ID до удаления
+        List<String> fileUrls = new ArrayList<>();
+        fileUrls.add(user.getPhotoUrl());
+
+        List<Post> userPosts = postRepository.findAllByAccountId(accountId);
+        List<Long> mediaIds = new ArrayList<>();
+
+        for (Post post : userPosts) {
+            fileUrls.add(post.getPostImg());
+            fileUrls.add(post.getVideoImgUrl());
+            fileUrls.add(post.getVideoUrl());
+
+            if (post.getMedia() != null) {
+                Long mediaId = post.getMedia().getId();
+                mediaIds.add(mediaId);
+
+                List<String> videoUrls = entityManager.createQuery(
+                                "SELECT v.videoUrl FROM Video v WHERE v.post.id = :mediaId", String.class)
+                        .setParameter("mediaId", mediaId)
+                        .getResultList();
+                fileUrls.addAll(videoUrls);
+            }
+
+            // Очищаем join-таблицу post_media_item, если она есть
+            if (post.getMediaItem() != null) {
+                post.getMediaItem().clear();
+            }
+        }
+
+        List<Audio> userAudios = audioRepository.findAllByUserProfileId(accountId);
+        for (Audio audio : userAudios) {
+            fileUrls.add(audio.getAudioUrl());
+        }
+
+        // Сбрасываем очистку join-таблицы и очищаем кэш Hibernate, чтобы не было TransientObjectException
+        entityManager.flush();
+        entityManager.clear();
+
+        // 2. Удаляем все лайки
+        likeRepository.deleteByCommentPostAccountId(accountId);
+        likeRepository.deleteByCommentUserId(accountId);
+        likeRepository.deleteByPostAccountId(accountId);
+        likeRepository.deleteByUserId(accountId);
+
+        // 3. Удаляем комментарии (сначала ответы, затем корневые)
+        entityManager.createQuery(
+                        "DELETE FROM Comment c WHERE c.parentComment IS NOT NULL AND (c.user.id = :accountId OR c.post.account.id = :accountId)")
+                .setParameter("accountId", accountId)
+                .executeUpdate();
+        entityManager.createQuery(
+                        "DELETE FROM Comment c WHERE c.user.id = :accountId OR c.post.account.id = :accountId")
+                .setParameter("accountId", accountId)
+                .executeUpdate();
+
+        // 4. Удаляем аудио, видео, MediaItem, посты и Media
+        audioRepository.deleteAllByUserProfileId(accountId);
+        if (!mediaIds.isEmpty()) {
+            entityManager.createQuery("DELETE FROM Audio a WHERE a.media.id IN :mediaIds")
+                    .setParameter("mediaIds", mediaIds)
+                    .executeUpdate();
+            entityManager.createQuery("DELETE FROM Video v WHERE v.post.id IN :mediaIds")
+                    .setParameter("mediaIds", mediaIds)
+                    .executeUpdate();
+        }
+
+        entityManager.createQuery("DELETE FROM MediaItem m WHERE m.post.account.id = :accountId")
+                .setParameter("accountId", accountId)
+                .executeUpdate();
+
+     /*   entityManager.createNativeQuery(
+                        "DELETE FROM notifications WHERE post_id IN (SELECT id FROM post WHERE account_id = ?1)")
+                .setParameter(1, accountId)
+                .executeUpdate(); */
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM notifications WHERE user_profile_id = ?1 " +
+                                "OR sender_id = ?1 " +
+                                "OR recipient_id = ?1 " +
+                                "OR post_id IN (SELECT id FROM post WHERE account_id = ?1) " +
+                                "OR comment_id IN (SELECT id FROM comment WHERE user_id = ?1 OR post_id IN (SELECT id FROM post WHERE account_id = ?1))")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+        entityManager.createQuery("DELETE FROM Post p WHERE p.account.id = :accountId")
+                .setParameter("accountId", accountId)
+                .executeUpdate();
+
+        if (!mediaIds.isEmpty()) {
+            entityManager.createQuery("DELETE FROM Media m WHERE m.id IN :mediaIds")
+                    .setParameter("mediaIds", mediaIds)
+                    .executeUpdate();
+        }
+
+      /*  entityManager.createQuery(
+                        "DELETE FROM FollowRequest f WHERE f.follower.id = :accountId OR f.following.id = :accountId")
+                .setParameter("accountId", accountId)
+                .executeUpdate();  */
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM friend_requests WHERE follower_id = ?1 OR following_id = ?1")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM friend_requests WHERE follower_id = ?1 OR following_id = ?1")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM guests WHERE guest_to_id = ?1 OR guest_user_id = ?1")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+        List<String> storyUrls = entityManager.createQuery(
+                        "SELECT s.mediaUrl FROM Story s WHERE s.userId = :accountId", String.class)
+                .setParameter("accountId", accountId)
+                .getResultList();
+        fileUrls.addAll(storyUrls);
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM likes WHERE story_id IN (SELECT id FROM stories WHERE user_id = ?1)")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM stories_viewed_by WHERE viewed_by_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+        entityManager.createNativeQuery(
+                        "DELETE FROM stories WHERE user_id = ?1")
+                .setParameter(1, accountId)
+                .executeUpdate();
+
+
+        // 5. Удаляем профиль пользователя
+        entityManager.createQuery("DELETE FROM UserProfile u WHERE u.id = :accountId")
+                .setParameter("accountId", accountId)
+                .executeUpdate();
+
+        // 6. Удаляем физические файлы с диска
+        for (String fileUrl : fileUrls) {
+            deletePhysicalFile(fileUrl);
+        }
+    }
+
+    private void deletePhysicalFile(String fileUrl) {
+        if (fileUrl == null || fileUrl.isBlank()) return;
+        try {
+            String relativePath = fileUrl.contains("/public/")
+                    ? fileUrl.substring(fileUrl.indexOf("/public/") + "/public/".length())
+                    : Paths.get(URI.create(fileUrl).getPath()).getFileName().toString();
+
+            Path baseDir = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Path target = baseDir.resolve(relativePath).normalize();
+            if (target.startsWith(baseDir)) {
+                Files.deleteIfExists(target);
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to delete file: " + fileUrl + " -> " + e.getMessage());
+        }
     }
 
     @Override

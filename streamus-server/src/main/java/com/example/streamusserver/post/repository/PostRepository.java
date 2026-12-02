@@ -13,6 +13,8 @@ import java.util.List;
 public interface PostRepository extends JpaRepository<Post, Long> {
     List<Post> findByAccountId(Long userProfileId);
 
+    List<Post> findAllByAccountId(Long accountId);
+
     @Query("""
         SELECT p FROM Post p
         WHERE p.id NOT IN (

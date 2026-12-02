@@ -23,6 +23,9 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
 
     int countByPostId(Long postId);
 
+    List<Comment> findAllByUserId(Long userId);
+    List<Comment> findAllByPostAccountId(Long accountId);
+
     @Query("""
             SELECT c
             FROM Comment c

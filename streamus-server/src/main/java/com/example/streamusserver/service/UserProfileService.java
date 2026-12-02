@@ -4,6 +4,7 @@ import com.example.streamusserver.dto.*;
 import com.example.streamusserver.dto.reduest.FollowersRequestDto;
 import com.example.streamusserver.model.UserProfile;
 import com.example.streamusserver.post.dto.response.UploadResponseDto;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -11,6 +12,10 @@ import java.util.Optional;
 
 public interface UserProfileService {
     UserProfile getUserProfile();
+
+    @Transactional
+    void deleteAccountCompletely(Long accountId, String accessToken);
+
     UserProfile editProfile(UserProfile userProfile);
     UploadResponseDto uploadProfilePic(MultipartFile file, Long accountId, String accessToken);
     ProfileResponseDto save(ProfileRequestDto userProfile);

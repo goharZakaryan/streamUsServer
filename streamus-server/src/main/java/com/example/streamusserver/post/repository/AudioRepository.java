@@ -10,4 +10,7 @@ public interface AudioRepository extends JpaRepository<Audio, Long> {
     List<Audio> findAllByUserProfileId(Long userId);
 
     List<Audio> findBySelectedAudioFileNameContainingIgnoreCase(String query, Pageable pageable);
+
+    void deleteAllByUserProfileId(Long userProfileId);
+    void deleteAllByMediaId(Long mediaId);
 }

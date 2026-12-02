@@ -48,6 +48,14 @@ public class UserProfileController {
         return ResponseEntity.ok(userProfileService.searchProfiles(searchRequest));
     }
 
+    @DeleteMapping("/account/delete")
+    public ResponseEntity<Void> deleteAccount(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken) {
+        userProfileService.deleteAccountCompletely(accountId, accessToken);
+        return ResponseEntity.ok().build();
+    }
+
     @PostMapping("/search/preload")
     public ResponseEntity<SearchResponse> preloadProfiles(@RequestBody SearchRequest request) {
         // Validate access token (example, customize as needed)

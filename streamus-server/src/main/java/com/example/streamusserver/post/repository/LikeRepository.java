@@ -14,4 +14,9 @@ public interface LikeRepository extends JpaRepository<Like, Long> {
     int countByStory_Id(Long storyId);
 
     int countByComment_Id(Long commentId);
+
+    void deleteByUserId(Long userId);
+    void deleteByPostAccountId(Long accountId);
+    void deleteByCommentUserId(Long userId);
+    void deleteByCommentPostAccountId(Long accountId);
 }
