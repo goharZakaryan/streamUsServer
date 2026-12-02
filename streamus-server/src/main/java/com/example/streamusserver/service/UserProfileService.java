@@ -30,4 +30,6 @@ public interface UserProfileService {
 
     List<UserProfile> getFollowers(FollowersRequestDto requestDto);
     List<UserProfile> getFollowings(FollowersRequestDto requestDto);
+
+    boolean isUsernameTaken(String username);
 }

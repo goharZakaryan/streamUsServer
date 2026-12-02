@@ -213,6 +213,11 @@ public class UserProfileServiceImpl implements UserProfileService {
                 .orElseThrow(() -> new NoSuchElementException("User profile not found"));
     }
 
+    @Override
+    public boolean isUsernameTaken(String username) {
+        return userProfileRepository.existsByUsernameIgnoreCase(username);
+    }
+
 
     @Override
     public ProfileResponseDto authorize(AuthenticationRequestDto requestDto) {

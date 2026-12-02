@@ -60,4 +60,6 @@ public interface UserProfileRepository extends JpaRepository<UserProfile, Long> 
             @Param("currentUserId") Long currentUserId,
             Pageable pageable
     );
+
+    boolean existsByUsernameIgnoreCase(String username);
 }

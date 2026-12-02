@@ -38,6 +38,11 @@ public class UserProfileController {
         return ResponseEntity.ok(userProfileService.save(profileRequestDto));
     }
 
+    @GetMapping("/account/checkUsername")
+    public ResponseEntity<Boolean> checkUsername(@RequestParam("username") String username) {
+        return ResponseEntity.ok(userProfileService.isUsernameTaken(username));
+    }
+
     @PostMapping("/search")
     public ResponseEntity<SearchResponse> searchProfiles(@RequestBody SearchRequest searchRequest) {
         return ResponseEntity.ok(userProfileService.searchProfiles(searchRequest));
