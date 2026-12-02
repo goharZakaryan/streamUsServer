@@ -51,10 +51,14 @@ import com.example.streamusserver.post.repository.MediaRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
+import com.example.streamusserver.post.repository.UserAudioRepository;
+
 
 @Service
 @RequiredArgsConstructor
 public class UserProfileServiceImpl implements UserProfileService {
+
+    private final UserAudioRepository userAudioRepository;
 
     private final LikeRepository likeRepository;
     private final CommentRepository commentRepository;
@@ -385,7 +389,7 @@ public class UserProfileServiceImpl implements UserProfileService {
                 .orElseThrow(() -> new NoSuchElementException("User profile not found"));
     }  */
 
-    @Override
+ /*   @Override
     public ProfileDto getProfile(Long id) {
         return userProfileRepository.findById(id)
                 .map(userProfile -> {
@@ -397,6 +401,26 @@ public class UserProfileServiceImpl implements UserProfileService {
                    // List<Long> userPostIds = postRepository.findByAccountId(id).stream()
                     List<Long> userPostIds = postRepository.findAllPostIdsByUserId(id);
 
+                    dto.setViewsCount(postService.getTotalViewsForPosts(userPostIds));
+
+                    return dto;
+                })
+                .orElseThrow(() -> new NoSuchElementException("User profile not found"));
+    }  */
+
+    @Override
+    public ProfileDto getProfile(Long id) {
+        return userProfileRepository.findById(id)
+                .map(userProfile -> {
+                    userProfile.setFollowingsCount(followRequestService.countByFollowing(userProfile));
+                    userProfile.setFollowersCount(followRequestService.countByFollower(userProfile));
+                    ProfileDto dto = userProfileMapper.toProfileDto(userProfile);
+
+                    int postLikes = postRepository.countTotalLikesByUserId(id);
+                    int audioLikes = userAudioRepository.countTotalAudioLikesByUserId(id);
+                    dto.setLikesCount(postLikes + audioLikes);
+
+                    List<Long> userPostIds = postRepository.findAllPostIdsByUserId(id);
                     dto.setViewsCount(postService.getTotalViewsForPosts(userPostIds));
 
                     return dto;
