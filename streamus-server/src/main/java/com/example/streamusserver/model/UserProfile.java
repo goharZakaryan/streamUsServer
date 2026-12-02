@@ -22,6 +22,7 @@ public class UserProfile {
     private int state;
     private String location;
     private String bio;
+    @Column(unique = true, length = 32)
     private String username;
     private String fullname;
     private String password;

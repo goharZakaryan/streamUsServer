@@ -1,10 +1,44 @@
 package com.example.streamusserver.dto;
 
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class ProfileSettingsResponseDto {
     private boolean error;
 
+
+
+
+    @com.fasterxml.jackson.annotation.JsonProperty("error_code")
+    private String errorCode;
+
+    private String message;
+
+    private String username;
+
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    public void setMessage(String message) {
+        this.message = message;
+    }
+
+
+
+
     private String fullname;
+
+
 
     private String location;
 
@@ -28,6 +62,14 @@ public class ProfileSettingsResponseDto {
 
     public void setFullname(String fullname) {
         this.fullname = fullname;
+    }
+
+    public String getUsername() {
+        return username;
+    }
+
+    public void setUsername(String username) {
+        this.username = username;
     }
 
     public String getLocation() {
@@ -60,5 +102,15 @@ public class ProfileSettingsResponseDto {
 
     public void setBio(String bio) {
         this.bio = bio;
+    }
+
+    private String accessToken;
+
+    public String getAccessToken() {
+        return accessToken;
+    }
+
+    public void setAccessToken(String accessToken) {
+        this.accessToken = accessToken;
     }
 }

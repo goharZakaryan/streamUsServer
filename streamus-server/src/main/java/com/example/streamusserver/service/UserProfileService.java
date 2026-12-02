@@ -37,4 +37,5 @@ public interface UserProfileService {
     List<UserProfile> getFollowings(FollowersRequestDto requestDto);
 
     boolean isUsernameTaken(String username);
+    ProfileSettingsResponseDto updateProfileSettings(ProfileSettingsRequestDto request);
 }

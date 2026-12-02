@@ -409,6 +409,77 @@ public class UserProfileServiceImpl implements UserProfileService {
         return userProfileRepository.existsByUsernameIgnoreCase(username);
     }
 
+    @Override
+    @Transactional
+    public ProfileSettingsResponseDto updateProfileSettings(ProfileSettingsRequestDto request) {
+        ProfileSettingsResponseDto response = new ProfileSettingsResponseDto();
+
+        if (request == null || request.getAccessToken() == null || !jwtUtil.isTokenValid(request.getAccessToken())) {
+            response.setError(true);
+            response.setMessage("Invalid or expired access token");
+            return response;
+
+           // response.setAccessToken(jwtUtil.generateToken(saved.getUsername()));
+
+        }
+
+        UserProfile userProfile = userProfileRepository.findById(request.getAccountId())
+                .orElseThrow(() -> new NoSuchElementException("User profile not found"));
+
+        // Проверяем, что токен принадлежит именно этому пользователю
+        String tokenUsername = jwtUtil.extractUsername(request.getAccessToken());
+        if (!userProfile.getUsername().equals(tokenUsername)) {
+            response.setError(true);
+            response.setMessage("Access denied");
+            return response;
+        }
+
+        // Проверяем новый username, если он передан
+        if (request.getUsername() != null && !request.getUsername().trim().isEmpty()) {
+            String newUsername = request.getUsername().trim();
+
+            if (!newUsername.matches("^[a-zA-Z0-9._]{3,32}$")) {
+                response.setError(true);
+                response.setErrorCode("INVALID_USERNAME");
+                response.setMessage("Некорректный формат username");
+                return response;
+            }
+
+            if (userProfileRepository.existsByUsernameIgnoreCaseAndIdNot(newUsername, userProfile.getId())) {
+                response.setError(true);
+                response.setErrorCode("USERNAME_TAKEN");
+                response.setMessage("Этот username уже занят");
+                return response;
+            }
+
+            userProfile.setUsername(newUsername);
+        }
+
+        if (request.getFullname() != null) {
+            userProfile.setFullname(request.getFullname().trim());
+        }
+        if (request.getLocation() != null) {
+            userProfile.setLocation(request.getLocation().trim());
+        }
+        if (request.getBio() != null) {
+            userProfile.setBio(request.getBio().trim());
+        }
+        userProfile.setSex(request.getSex());
+        userProfile.setYear(request.getYear());
+        userProfile.setMonth(request.getMonth());
+        userProfile.setDay(request.getDay());
+
+        UserProfile saved = userProfileRepository.save(userProfile);
+
+        response.setError(false);
+        response.setFullname(saved.getFullname());
+        response.setUsername(saved.getUsername());
+        response.setLocation(saved.getLocation());
+        response.setBio(saved.getBio());
+        return response;
+
+    }
+
 
     @Override
     public ProfileResponseDto authorize(AuthenticationRequestDto requestDto) {

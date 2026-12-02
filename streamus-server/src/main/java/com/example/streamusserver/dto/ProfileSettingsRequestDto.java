@@ -10,6 +10,7 @@ public class ProfileSettingsRequestDto {
 
     private String location;
 
+    private String username;
 
     private String bio;
 
@@ -20,6 +21,14 @@ public class ProfileSettingsRequestDto {
     private int month;
 
     private int day;
+
+    public String getUsername() {
+        return username;
+    }
+
+    public void setUsername(String username) {
+        this.username = username;
+    }
 
     public long getAccountId() {
         return accountId;

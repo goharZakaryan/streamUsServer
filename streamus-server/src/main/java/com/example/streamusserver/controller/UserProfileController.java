@@ -19,19 +19,19 @@ import java.util.List;
 @RequestMapping("/api/v1")
 public class UserProfileController {
     private final UserProfileService userProfileService;
-//
-//    @PostMapping("/account/save-settings")
-//    public ResponseEntity<ProfileSettingsResponseDto> saveProfileSettings() {
-//        System.out.println("jjjj");
-//        ProfileSettingsResponseDto response = new ProfileSettingsResponseDto();
 
-    /// /        ProfileSettingsResponseDto response = profileSettingsService.updateProfileSettings(request);
-    /// /        if (response.isError()) {
-    /// /            return ResponseEntity.badRequest().body(response);
-    /// /        }
-//
-//        return ResponseEntity.ok(response);
-//    }
+   /* @PostMapping("/account/save-settings")
+    public ResponseEntity<ProfileSettingsResponseDto> saveProfileSettings(
+            @RequestBody ProfileSettingsRequestDto request) {
+        ProfileSettingsResponseDto response = userProfileService.updateProfileSettings(request);
+        if (response.isError()) {
+            if ("USERNAME_TAKEN".equals(response.getErrorCode())) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+            }
+            return ResponseEntity.badRequest().body(response);
+        }
+        return ResponseEntity.ok(response);
+    }  */
     @PostMapping("/account/signUp")
     public ResponseEntity<ProfileResponseDto> signUp(@RequestBody ProfileRequestDto profileRequestDto) {
 
