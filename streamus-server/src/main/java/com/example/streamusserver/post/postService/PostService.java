@@ -15,6 +15,10 @@ import java.util.Optional;
 
 public interface PostService {
 
+    void incrementViews(List<Long> postIds);
+
+    int getTotalViewsForPosts(List<Long> userPostIds);
+
     StreamResponseDto searchVideoPosts(String query, Long userId);
 
     String saveFile(MultipartFile file, Long accountId);

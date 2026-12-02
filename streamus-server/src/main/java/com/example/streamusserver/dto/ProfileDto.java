@@ -8,7 +8,7 @@ public class ProfileDto {
 
     private long id;
 
-    private int mood, state, sex, year, month, day, verify, pro, itemsCount, galleryItemsCount, likesCount, giftsCount, friendsCount, followingsCount, followersCount, allowComments, allowMessages, lastAuthorize, accountType;
+    private int viewsCount, mood, state, sex, year, month, day, verify, pro, itemsCount, galleryItemsCount, likesCount, giftsCount, friendsCount, followingsCount, followersCount, allowComments, allowMessages, lastAuthorize, accountType;
 
     private int allowVideoCalls = 0, allowShowMyInfo, allowShowMyFriends, allowShowMyGallery, allowShowMyGifts;
 
@@ -32,7 +32,18 @@ public class ProfileDto {
 
     private Boolean online = false;
 
+
+
     public ProfileDto(UserProfile profile) {
+    }
+
+    // Добавь геттер и сеттер:
+    public int getViewsCount() {
+        return this.viewsCount;
+    }
+
+    public void setViewsCount(int viewsCount) {
+        this.viewsCount = viewsCount;
     }
 
     public void setDistance(double distance) {

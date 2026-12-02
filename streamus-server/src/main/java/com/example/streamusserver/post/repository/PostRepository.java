@@ -99,5 +99,11 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             @Param("imageVideoType") ImageType imageVideoType,
             Pageable pageable
     );
+
+    @Query("SELECT COALESCE(COUNT(l), 0) FROM Like l WHERE l.post.account.id = :userId")
+    int countTotalLikesByUserId(@Param("userId") Long userId);
+
+    @Query("SELECT p.id FROM Post p WHERE p.account.id = :userId OR p.fromUserId = :userId")
+    List<Long> findAllPostIdsByUserId(@Param("userId") Long userId);
 }
 

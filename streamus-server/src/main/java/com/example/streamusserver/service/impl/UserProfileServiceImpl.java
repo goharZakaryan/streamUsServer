@@ -11,6 +11,7 @@ import com.example.streamusserver.post.model.MediaItem;
 import com.example.streamusserver.post.model.enums.ImageType;
 import com.example.streamusserver.post.postService.PostService;
 import com.example.streamusserver.post.repository.MediaItemRepository;
+import com.example.streamusserver.post.repository.PostRepository;
 import com.example.streamusserver.repository.UserProfileRepository;
 import com.example.streamusserver.security.JwtUtil;
 import com.example.streamusserver.service.FollowRequestService;
@@ -29,7 +30,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.PageRequest;
@@ -53,6 +59,8 @@ public class UserProfileServiceImpl implements UserProfileService {
     @Autowired
     @Lazy
     private FollowRequestService followRequestService;
+
+    private final PostRepository postRepository;
 
     @Value("${file.path}")
     private String sourceDir;
@@ -165,14 +173,42 @@ public class UserProfileServiceImpl implements UserProfileService {
      * @param id User profile ID
      * @return ProfileDto with user details
      */
-    @Override
+  /*  @Override
     public ProfileDto getProfile(Long id) {
-        System.out.println(id);
         return userProfileRepository.findById(id)
                 .map(userProfile -> {
                     userProfile.setFollowingsCount(followRequestService.countByFollowing(userProfile));
                     userProfile.setFollowersCount(followRequestService.countByFollower(userProfile));
-                    return userProfileMapper.toProfileDto(userProfile);
+                    ProfileDto dto = userProfileMapper.toProfileDto(userProfile);
+
+                    dto.setLikesCount((int) postRepository.countTotalLikesByUserId(id));
+                 //   dto.setViewsCount((int) postRepository.countTotalViewsByUserId(id)); // сюда подставим подсчёт просмотров
+
+                    List<Long> userPostIds = postRepository.findByAccountId(id).stream()
+                            .map(com.example.streamusserver.post.model.Post::getId)
+                            .collect(Collectors.toList());
+                    dto.setViewsCount(postService.getTotalViewsForPosts(userPostIds));
+
+                    return dto;
+                })
+                .orElseThrow(() -> new NoSuchElementException("User profile not found"));
+    }  */
+
+    @Override
+    public ProfileDto getProfile(Long id) {
+        return userProfileRepository.findById(id)
+                .map(userProfile -> {
+                    userProfile.setFollowingsCount(followRequestService.countByFollowing(userProfile));
+                    userProfile.setFollowersCount(followRequestService.countByFollower(userProfile));
+                    ProfileDto dto = userProfileMapper.toProfileDto(userProfile);
+
+                    dto.setLikesCount(postRepository.countTotalLikesByUserId(id));
+                   // List<Long> userPostIds = postRepository.findByAccountId(id).stream()
+                    List<Long> userPostIds = postRepository.findAllPostIdsByUserId(id);
+
+                    dto.setViewsCount(postService.getTotalViewsForPosts(userPostIds));
+
+                    return dto;
                 })
                 .orElseThrow(() -> new NoSuchElementException("User profile not found"));
     }
@@ -270,6 +306,20 @@ public class UserProfileServiceImpl implements UserProfileService {
         List<MediaItem> mediaItems = new ArrayList<>();
         if (!mediaType.equalsIgnoreCase(ImageType.MUSIC.name())) {
 
+
+            if (!mediaType.equalsIgnoreCase(ImageType.MUSIC.name())) {
+                mediaItems = mediaItemRepository.findByPostAccountIdAndTypeIn(
+                        userId,
+                        List.of(ImageType.PHOTO, ImageType.VIDEO)
+                );
+
+                List<Long> postIds = mediaItems.stream()
+                        .filter(m -> m.getPost() != null)
+                        .map(m -> m.getPost().getId())
+                        .distinct()
+                        .collect(Collectors.toList());
+                postService.incrementViews(postIds);
+            }
 
             mediaItems = mediaItemRepository.findByPostAccountIdAndTypeIn(
                     userId,

@@ -52,6 +52,8 @@ public class Post {
     private List<Comment> comments = new ArrayList<>();
     private int commentsCount;
 
+
+
     @Column(name = "is_anonymous")
     private Integer isAnonymous = 0;
 
@@ -70,6 +72,19 @@ public class Post {
     public void setAllowComments(Integer allowComments) {
         this.allowComments = allowComments != null ? allowComments : 1;
     }
+
+
+
+  /*  @Column(name = "views_count", columnDefinition = "int default 0")
+    private Integer viewsCount = 0;
+
+    public int getViewsCount() {
+        return viewsCount != null ? viewsCount : 0;
+    }
+
+    public void setViewsCount(Integer viewsCount) {
+        this.viewsCount = viewsCount != null ? viewsCount : 0;
+    }  */
 
     // Add getter and setter for comments
     public List<Comment> getComments() {

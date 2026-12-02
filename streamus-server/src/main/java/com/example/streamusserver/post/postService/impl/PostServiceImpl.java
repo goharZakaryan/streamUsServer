@@ -459,6 +459,14 @@ public class PostServiceImpl implements PostService {
                 ImageType.VIDEO,
                 PageRequest.of(0, 50)
         );
+
+        if (!items.isEmpty()) {
+            List<Long> ids = items.stream()
+                    .map(Post::getId)
+                    .collect(Collectors.toList());
+            incrementViews(ids);
+        }
+
         List<PostResponse> dtos = postMapper.converttoDto(items);
         System.out.println("SHORTS SEARCH: query='" + trimmed + "', userId=" + userId
                 + ", dbFound=" + items.size() + ", dtoSize=" + dtos.size());
@@ -628,6 +636,63 @@ public class PostServiceImpl implements PostService {
         return MediaItemMapper.convertToMediaItemDTOList(mediaItemRepository.findByType(ImageType.MUSIC));
     }
 
+    private final Map<Long, Integer> postViewsMap = new ConcurrentHashMap<>();
+    private volatile boolean viewsLoaded = false;
+
+    private Path getViewsFilePath() {
+        return Paths.get(uploadDir).toAbsolutePath().normalize().resolve("post_views.txt");
+    }
+
+    private synchronized void ensureViewsLoaded() {
+        if (viewsLoaded) return;
+        viewsLoaded = true;
+        Path filePath = getViewsFilePath();
+        if (!Files.exists(filePath)) return;
+        try {
+            for (String line : Files.readAllLines(filePath)) {
+                String[] parts = line.trim().split("\\|");
+                if (parts.length == 2) {
+                    postViewsMap.put(Long.parseLong(parts[0]), Integer.parseInt(parts[1]));
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to load post views: " + e.getMessage());
+        }
+    }
+
+    private synchronized void saveViewsToFile() {
+        try {
+            Path filePath = getViewsFilePath();
+            Files.createDirectories(filePath.getParent());
+            List<String> lines = new ArrayList<>();
+            for (Map.Entry<Long, Integer> entry : postViewsMap.entrySet()) {
+                lines.add(entry.getKey() + "|" + entry.getValue());
+            }
+            Files.write(filePath, lines);
+        } catch (IOException e) {
+            System.err.println("Failed to save post views: " + e.getMessage());
+        }
+    }
+
+    public void incrementViews(List<Long> postIds) {
+        if (postIds == null || postIds.isEmpty()) return;
+        ensureViewsLoaded();
+        for (Long id : postIds) {
+            postViewsMap.merge(id, 1, Integer::sum);
+        }
+        saveViewsToFile();
+    }
+
+    @Override
+    public int getTotalViewsForPosts(List<Long> userPostIds) {
+        ensureViewsLoaded();
+        int total = 0;
+        for (Long postId : userPostIds) {
+            total += postViewsMap.getOrDefault(postId, 0);
+        }
+        return total;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public StreamResponseDto getItems(StreamRequestDto request) {
@@ -647,6 +712,13 @@ public class PostServiceImpl implements PostService {
                 MediaType.AUDIO,
                 pageable
         );
+
+
+        if (!items.isEmpty()) {
+            List<Long> viewedPostIds = items.stream()
+                    .map(Post::getId)
+                    .collect(Collectors.toList());
+        }
 
         List<PostResponse> feedDtos = postMapper.converttoDto(items);
         // Обычные посты всегда: свежие сверху, старые снизу
@@ -726,6 +798,8 @@ public class PostServiceImpl implements PostService {
             response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
         }
 
+
+
         return response;
     }
 
@@ -740,6 +814,8 @@ public class PostServiceImpl implements PostService {
                 .findById(itemId)
                 .orElseThrow(() ->
                         new RuntimeException("Item not found: " + itemId));
+
+        incrementViews(Collections.singletonList(item.getId()));
 
         PostResponse postResponse = PostMapper.mapToDto(item);
 
