@@ -278,14 +278,164 @@ public class ChatController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * 9. Получение списка всех диалогов пользователя (METHOD_DIALOGS_NEW_GET)
+     */
+    @PostMapping("/dialogs_new/get")
+    public ResponseEntity<Object> getDialogs(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken,
+            @RequestParam(value = "messageCreateAt", defaultValue = "0") Integer messageCreateAt
+    ) {
+        // При пагинации (скролле вниз) возвращаем пустой список, т.к. все чаты отдаются сразу
+        if (messageCreateAt != null && messageCreateAt > 0) {
+            return ResponseEntity.ok(Map.of(
+                    "error", false,
+                    "error_code", 0,
+                    "messageCreateAt", messageCreateAt,
+                    "chats", Collections.emptyList()
+            ));
+        }
+
+       // List> chatsList = new ArrayList<>();
+      //  List> chatsList = new ArrayList<>();
+        List< Map<String, Object>> chatsList = new ArrayList<>();
+
+        for (Map.Entry<String, Integer> entry : PAIR_TO_CHAT_ID.entrySet()) {
+            String pairKey = entry.getKey(); // формат "minId_maxId"
+            Integer cId = entry.getValue();
+
+            String[] parts = pairKey.split("_");
+            if (parts.length != 2) continue;
+
+            long u1 = Long.parseLong(parts[0]);
+            long u2 = Long.parseLong(parts[1]);
+
+            // Проверяем, участвует ли текущий пользователь в этом диалоге
+            if (u1 != accountId && u2 != accountId) continue;
+
+            long peerId = (u1 == accountId) ? u2 : u1;
+            List<ChatMessagePayload> msgs = CHAT_MESSAGES.getOrDefault(cId, Collections.emptyList());
+            if (msgs.isEmpty()) continue;
+
+            ChatMessagePayload lastMsg = msgs.get(msgs.size() - 1);
+
+            // Считаем непрочитанные входящие сообщения
+            int unreadCount = 0;
+            for (ChatMessagePayload m : msgs) {
+                if (m.fromUserId != null && m.fromUserId.equals(peerId) && m.seenAt == 0) {
+                    unreadCount++;
+                }
+            }
+
+            // Получаем данные собеседника из профиля
+            String peerUsername = "";
+            String peerFullname = "Пользователь #" + peerId;
+            String peerPhotoUrl = "";
+            int peerState = 0;
+            int peerVerify = 0;
+
+            try {
+                ProfileDto peerProfile = userProfileService.getProfile(peerId);
+                if (peerProfile != null) {
+                    if (peerProfile.getUsername() != null) peerUsername = peerProfile.getUsername();
+                    if (peerProfile.getFullname() != null && !peerProfile.getFullname().isEmpty()) {
+                        peerFullname = peerProfile.getFullname();
+                    } else if (!peerUsername.isEmpty()) {
+                        peerFullname = peerUsername;
+                    }
+                    peerState = peerProfile.getState();
+                    peerVerify = peerProfile.getVerify();
+
+                    if (peerProfile.getLowPhotoUrl() != null && !peerProfile.getLowPhotoUrl().isEmpty()) {
+                        peerPhotoUrl = peerProfile.getLowPhotoUrl();
+                    } else if (peerProfile.getNormalPhotoUrl() != null && !peerProfile.getNormalPhotoUrl().isEmpty()) {
+                        peerPhotoUrl = peerProfile.getNormalPhotoUrl();
+                    } else if (peerProfile.getPhotoUrl() != null && !peerProfile.getPhotoUrl().isEmpty()) {
+                        peerPhotoUrl = peerProfile.getPhotoUrl();
+                    }
+
+                    if (!peerPhotoUrl.isEmpty() && !peerPhotoUrl.startsWith("http")) {
+                        if (!peerPhotoUrl.startsWith("/")) peerPhotoUrl = "/" + peerPhotoUrl;
+                        peerPhotoUrl = "https://cabana-contents-creme.ngrok-free.dev" + peerPhotoUrl;
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Не удалось загрузить профиль собеседника ID={}: {}", peerId, e.getMessage());
+            }
+
+            // Если последнее сообщение было картинкой или стикером без текста
+            String previewText = lastMsg.message;
+            if ((previewText == null || previewText.isEmpty()) && lastMsg.imgUrl != null && !lastMsg.imgUrl.isEmpty()) {
+                previewText = (lastMsg.stickerId != 0) ? "Стикер" : "Фотография";
+            }
+
+            boolean isBlocked = ModerationController.isBlockedBetween(accountId, peerId);
+
+            Map<String, Object> chatItem = new HashMap<>();
+            chatItem.put("id", cId);
+            chatItem.put("fromUserId", accountId);
+            chatItem.put("toUserId", peerId);
+            chatItem.put("withUserId", peerId);
+            chatItem.put("withUserUsername", peerUsername);
+            chatItem.put("withUserFullname", peerFullname);
+            chatItem.put("withUserPhotoUrl", peerPhotoUrl);
+            chatItem.put("withUserState", peerState);
+            chatItem.put("withUserVerify", peerVerify);
+            chatItem.put("withUserBlocked", isBlocked);
+            chatItem.put("blocked", isBlocked);
+            chatItem.put("lastMessage", previewText);
+            chatItem.put("lastMessageAgo", lastMsg.timeAgo);
+            chatItem.put("lastMessageCreateAt", lastMsg.createAt);
+            chatItem.put("newMessagesCount", unreadCount);
+            chatItem.put("createAt", lastMsg.createAt);
+            chatItem.put("date", lastMsg.date);
+            chatItem.put("timeAgo", lastMsg.timeAgo);
+
+            chatsList.add(chatItem);
+        }
+
+        // Сортируем диалоги: самые свежие сверху
+        chatsList.sort((a, b) -> Integer.compare(
+                ((Number) b.get("lastMessageCreateAt")).intValue(),
+                ((Number) a.get("lastMessageCreateAt")).intValue()
+        ));
+
+        int lastCreateAt = chatsList.isEmpty() ? 0 : ((Number) chatsList.get(chatsList.size() - 1).get("lastMessageCreateAt")).intValue();
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("error", false);
+        response.put("error_code", 0);
+        response.put("messageCreateAt", lastCreateAt);
+        response.put("chats", chatsList);
+
+        return ResponseEntity.ok(response);
+    }
+
     @PostMapping("/chat/remove")
     public ResponseEntity<Object> removeChat(
             @RequestParam("accountId") Long accountId,
             @RequestParam("accessToken") String accessToken,
+            @RequestParam(value = "profileId", defaultValue = "0") Long profileId,
             @RequestParam(value = "chatId", defaultValue = "0") Integer chatId
     ) {
-        CHAT_MESSAGES.remove(chatId);
-        return ResponseEntity.ok(Map.of("error", false, "error_code", 0));
+        if (chatId != null && chatId > 0) {
+            CHAT_MESSAGES.remove(chatId);
+            PAIR_TO_CHAT_ID.values().removeIf(val -> val.equals(chatId));
+        } else if (profileId != null && profileId > 0) {
+            long min = Math.min(accountId, profileId);
+            long max = Math.max(accountId, profileId);
+            String pairKey = min + "_" + max;
+            Integer removedChatId = PAIR_TO_CHAT_ID.remove(pairKey);
+            if (removedChatId != null) {
+                CHAT_MESSAGES.remove(removedChatId);
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "error_code", 0
+        ));
     }
 
     @PostMapping("/chat/notify")
