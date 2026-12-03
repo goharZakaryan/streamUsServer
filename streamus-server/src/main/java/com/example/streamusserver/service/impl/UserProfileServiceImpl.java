@@ -442,9 +442,6 @@ public class UserProfileServiceImpl implements UserProfileService {
             response.setError(true);
             response.setMessage("Invalid or expired access token");
             return response;
-
-           // response.setAccessToken(jwtUtil.generateToken(saved.getUsername()));
-
         }
 
         UserProfile userProfile = userProfileRepository.findById(request.getAccountId())
@@ -457,6 +454,8 @@ public class UserProfileServiceImpl implements UserProfileService {
             response.setMessage("Access denied");
             return response;
         }
+
+        boolean usernameChanged = false;
 
         // Проверяем новый username, если он передан
         if (request.getUsername() != null && !request.getUsername().trim().isEmpty()) {
@@ -476,7 +475,36 @@ public class UserProfileServiceImpl implements UserProfileService {
                 return response;
             }
 
-            userProfile.setUsername(newUsername);
+            if (!newUsername.equals(userProfile.getUsername())) {
+                userProfile.setUsername(newUsername);
+                usernameChanged = true;
+            }
+        }
+
+        // Проверяем и обновляем email
+        if (request.getEmail() != null) {
+            String newEmail = request.getEmail().trim();
+
+            if (!newEmail.isEmpty()) {
+                if (!newEmail.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+                    response.setError(true);
+                    response.setErrorCode("INVALID_EMAIL");
+                    response.setMessage("Некорректный формат e-mail");
+                    return response;
+                }
+
+                if (userProfileRepository.existsByEmailIgnoreCaseAndIdNot(newEmail, userProfile.getId())) {
+                    response.setError(true);
+                    response.setErrorCode("EMAIL_TAKEN");
+                    response.setMessage("Этот e-mail уже привязан к другому аккаунту");
+                    return response;
+                }
+
+                userProfile.setEmail(newEmail);
+            } else {
+                // Если пользователь очистил поле — отвязываем email (или запретите, если email обязателен)
+                userProfile.setEmail(null);
+            }
         }
 
         if (request.getFullname() != null) {
@@ -498,10 +526,15 @@ public class UserProfileServiceImpl implements UserProfileService {
         response.setError(false);
         response.setFullname(saved.getFullname());
         response.setUsername(saved.getUsername());
+        response.setEmail(saved.getEmail());
         response.setLocation(saved.getLocation());
         response.setBio(saved.getBio());
-        return response;
 
+        if (usernameChanged) {
+            response.setAccessToken(jwtUtil.generateToken(saved.getUsername()));
+        }
+
+        return response;
     }
 
 

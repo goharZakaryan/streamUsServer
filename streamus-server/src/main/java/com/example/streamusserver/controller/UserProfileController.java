@@ -20,18 +20,18 @@ import java.util.Map;
 public class UserProfileController {
     private final UserProfileService userProfileService;
 
-   /* @PostMapping("/account/save-settings")
+    /* @PostMapping("/account/save-settings")
     public ResponseEntity<ProfileSettingsResponseDto> saveProfileSettings(
             @RequestBody ProfileSettingsRequestDto request) {
         ProfileSettingsResponseDto response = userProfileService.updateProfileSettings(request);
         if (response.isError()) {
-            if ("USERNAME_TAKEN".equals(response.getErrorCode())) {
+            if ("USERNAME_TAKEN".equals(response.getErrorCode()) || "EMAIL_TAKEN".equals(response.getErrorCode())) {
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
             }
             return ResponseEntity.badRequest().body(response);
         }
         return ResponseEntity.ok(response);
-    }  */
+    } */
 
     @PostMapping("/account/signUp")
     public ResponseEntity<ProfileResponseDto> signUp(@RequestBody ProfileRequestDto profileRequestDto) {

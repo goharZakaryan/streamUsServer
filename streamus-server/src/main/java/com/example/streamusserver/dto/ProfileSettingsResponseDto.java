@@ -4,6 +4,7 @@ package com.example.streamusserver.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class ProfileSettingsResponseDto {
+
     private boolean error;
 
 
@@ -38,7 +39,15 @@ public class ProfileSettingsResponseDto {
 
     private String fullname;
 
+    private String email;
 
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
 
     private String location;
 
@@ -46,6 +55,7 @@ public class ProfileSettingsResponseDto {
 
     private String instagramPage;
 
+    @JsonProperty("status")
     private String bio;
 
     public boolean isError() {
