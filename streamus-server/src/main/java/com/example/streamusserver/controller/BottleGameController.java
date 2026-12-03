@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,7 +27,10 @@ import java.util.concurrent.atomic.AtomicLong;
 @RequestMapping("/api/v1/games/bottle")
 public class BottleGameController {
 
+    private static final int MAX_SEATS = 8;
+    private static final int SPIN_COST = 1;
     private static final long SEAT_TIMEOUT_MS = 12_000L;
+    private static final long SPIN_DURATION_MS = 3200L;
     private static final long KISS_WINDOW_MS = 10_000L;
 
     private final UserProfileRepository userProfileRepository;
@@ -39,6 +43,9 @@ public class BottleGameController {
     // Р’Р·Р°РёРјРЅС‹Рµ РїРѕС†РµР»СѓРё: "minId_maxId"
     private final Set<String> mutualKisses = ConcurrentHashMap.newKeySet();
     private final AtomicLong roundIdGenerator = new AtomicLong(1);
+    private final Random random = new Random();
+
+    private volatile int currentSpinnerSeatIndex = 0;
     private volatile Map<String, Object> activeRound = null;
 
     private String pairKey(long id1, long id2) {
@@ -57,6 +64,32 @@ public class BottleGameController {
             long lastSeen = (lastSeenObj instanceof Number) ? ((Number) lastSeenObj).longValue() : 0L;
             return (now - lastSeen) > SEAT_TIMEOUT_MS;
         });
+
+        ensureValidSpinnerSeat();
+    }
+
+    private void ensureValidSpinnerSeat() {
+        if (seats.isEmpty()) {
+            currentSpinnerSeatIndex = 0;
+            return;
+        }
+        if (!seats.containsKey(currentSpinnerSeatIndex)) {
+            advanceSpinnerSeatClockwise();
+        }
+    }
+
+    private void advanceSpinnerSeatClockwise() {
+        if (seats.isEmpty()) {
+            currentSpinnerSeatIndex = 0;
+            return;
+        }
+        for (int step = 1; step <= MAX_SEATS; step++) {
+            int candidate = (currentSpinnerSeatIndex + step) % MAX_SEATS;
+            if (seats.containsKey(candidate)) {
+                currentSpinnerSeatIndex = candidate;
+                return;
+            }
+        }
     }
 
     @PostMapping("/join")
@@ -81,7 +114,7 @@ public class BottleGameController {
         evictInactivePlayers(accountId);
 
         int mySeat = -1;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < MAX_SEATS; i++) {
             Map<String, Object> seat = seats.get(i);
             if (seat != null && accountId.equals(seat.get("accountId"))) {
                 mySeat = i;
@@ -105,37 +138,106 @@ public class BottleGameController {
         playerData.put("lastSeenMs", System.currentTimeMillis());
         seats.put(mySeat, playerData);
 
+        ensureValidSpinnerSeat();
+
         return ResponseEntity.ok(Map.of(
                 "error", false,
                 "mySeatIndex", mySeat,
+                "currentSpinnerSeatIndex", currentSpinnerSeatIndex,
                 "myProfile", playerData,
                 "seats", new ArrayList<>(seats.values())
         ));
     }
 
     @PostMapping("/spin")
-    public ResponseEntity<Map<String, Object>> registerSpin(
-            @RequestParam("spinnerAccountId") Long spinnerAccountId,
-            @RequestParam("targetAccountId") Long targetAccountId,
-            @RequestParam("spinnerUsername") String spinnerUsername,
-            @RequestParam("targetUsername") String targetUsername) {
+    public synchronized ResponseEntity<Map<String, Object>> spinBottle(
+            @RequestParam("accountId") Long accountId) {
+
+        evictInactivePlayers(accountId);
+
+        if (seats.size() < 2) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", true, "message", "Р”РѕР¶РґРёС‚РµСЃСЊ С…РѕС‚СЏ Р±С‹ РµС‰С‘ РѕРґРЅРѕРіРѕ РёРіСЂРѕРєР° Р·Р° СЃС‚РѕР»РѕРј"));
+        }
 
         long now = System.currentTimeMillis();
+        Map<String, Object> currentRound = activeRound;
+        if (currentRound != null && now < ((Number) currentRound.get("spinEndsAtMs")).longValue()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", true, "message", "Р‘СѓС‚С‹Р»РєР° СѓР¶Рµ РєСЂСѓС‚РёС‚СЃСЏ"));
+        }
+
+        Map<String, Object> spinnerSeat = seats.get(currentSpinnerSeatIndex);
+        if (spinnerSeat == null || !accountId.equals(spinnerSeat.get("accountId"))) {
+            String expectedUsername = spinnerSeat != null
+                    ? String.valueOf(spinnerSeat.get("username"))
+                    : "";
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", true, "message", "РЎРµР№С‡Р°СЃ С…РѕРґ РёРіСЂРѕРєР° " + expectedUsername));
+        }
+
+        int spinnerBalance = ((Number) spinnerSeat.get("balance")).intValue();
+        if (spinnerBalance < SPIN_COST) {
+            advanceSpinnerSeatClockwise();
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", true, "message", "РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РѕС‡РєРѕРІ РґР»СЏ РїСЂРѕРєСЂСѓС‚РєРё"));
+        }
+
+        long spinnerAccountId = ((Number) spinnerSeat.get("accountId")).longValue();
+
+        // РСЃРєР»СЋС‡Р°РµРј Рё РјРµСЃС‚Рѕ РєСЂСѓС‚СЏС‰РµРіРѕ, Рё РµРіРѕ accountId
+        List<Integer> targetCandidates = new ArrayList<>();
+        for (Map.Entry<Integer, Map<String, Object>> entry : seats.entrySet()) {
+            int seatIdx = entry.getKey();
+            long candidateAccountId = ((Number) entry.getValue().get("accountId")).longValue();
+            if (seatIdx != currentSpinnerSeatIndex && candidateAccountId != spinnerAccountId) {
+                targetCandidates.add(seatIdx);
+            }
+        }
+
+        if (targetCandidates.isEmpty()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", true, "message", "Р”РѕР¶РґРёС‚РµСЃСЊ РµС‰С‘ РѕРґРЅРѕРіРѕ РёРіСЂРѕРєР° Р·Р° СЃС‚РѕР»РѕРј"));
+        }
+
+        spinnerSeat.put("balance", spinnerBalance - SPIN_COST);
+
+        int targetSeatIndex = targetCandidates.get(random.nextInt(targetCandidates.size()));
+        Map<String, Object> targetSeat = seats.get(targetSeatIndex);
+
+        long targetAccountId = ((Number) targetSeat.get("accountId")).longValue();
+        String spinnerUsername = String.valueOf(spinnerSeat.get("username"));
+        String targetUsername = String.valueOf(targetSeat.get("username"));
+
         kissChoices.remove(spinnerAccountId + "_" + targetAccountId);
         kissChoices.remove(targetAccountId + "_" + spinnerAccountId);
 
+        int extraSpins = 4 + random.nextInt(4);
+
         Map<String, Object> round = new HashMap<>();
         round.put("roundId", roundIdGenerator.getAndIncrement());
+        round.put("spinnerSeatIndex", currentSpinnerSeatIndex);
+        round.put("targetSeatIndex", targetSeatIndex);
         round.put("spinnerAccountId", spinnerAccountId);
         round.put("targetAccountId", targetAccountId);
         round.put("spinnerUsername", spinnerUsername);
         round.put("targetUsername", targetUsername);
-        round.put("expiresAtMs", now + KISS_WINDOW_MS);
+        round.put("extraSpins", extraSpins);
+        round.put("spinDurationMs", SPIN_DURATION_MS);
+        round.put("kissDurationMs", KISS_WINDOW_MS);
+        round.put("spinStartedAtMs", now);
+        round.put("spinEndsAtMs", now + SPIN_DURATION_MS);
+        round.put("expiresAtMs", now + SPIN_DURATION_MS + KISS_WINDOW_MS);
         activeRound = round;
+
+        // РџРµСЂРµРґР°С‘Рј РїСЂР°РІРѕ СЃР»РµРґСѓСЋС‰РµР№ РїСЂРѕРєСЂСѓС‚РєРё РїРѕ С‡Р°СЃРѕРІРѕР№ СЃС‚СЂРµР»РєРµ
+        advanceSpinnerSeatClockwise();
 
         return ResponseEntity.ok(Map.of(
                 "error", false,
-                "round", round
+                "round", round,
+                "currentSpinnerSeatIndex", currentSpinnerSeatIndex,
+                "seats", new ArrayList<>(seats.values())
         ));
     }
 
@@ -144,6 +246,11 @@ public class BottleGameController {
             @RequestParam("fromAccountId") Long fromAccountId,
             @RequestParam("toAccountId") Long toAccountId,
             @RequestParam("accept") boolean accept) {
+
+        if (fromAccountId.equals(toAccountId)) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", true, "message", "РќРµР»СЊР·СЏ РѕС‚РїСЂР°РІРёС‚СЊ РїРѕС†РµР»СѓР№ СЃР°РјРѕРјСѓ СЃРµР±Рµ"));
+        }
 
         if (!accept) {
             kissChoices.remove(fromAccountId + "_" + toAccountId);
@@ -186,6 +293,7 @@ public class BottleGameController {
         Map<String, Object> response = new HashMap<>();
         response.put("error", false);
         response.put("seats", new ArrayList<>(seats.values()));
+        response.put("currentSpinnerSeatIndex", currentSpinnerSeatIndex);
         response.put("mutualAccountIds", mutualIds);
 
         Map<String, Object> round = activeRound;
@@ -199,6 +307,7 @@ public class BottleGameController {
     @PostMapping("/leave")
     public ResponseEntity<Map<String, Object>> leaveTable(@RequestParam("accountId") Long accountId) {
         seats.entrySet().removeIf(e -> accountId.equals(e.getValue().get("accountId")));
+        ensureValidSpinnerSeat();
         return ResponseEntity.ok(Map.of("error", false));
     }
 }
