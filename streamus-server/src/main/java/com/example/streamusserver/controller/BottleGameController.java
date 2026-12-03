@@ -1,3 +1,4 @@
+
 package com.example.streamusserver.controller;
 
 import com.example.streamusserver.model.UserProfile;
@@ -14,12 +15,14 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicLong;
 
 @RestController
@@ -36,13 +39,17 @@ public class BottleGameController {
     private final UserProfileRepository userProfileRepository;
     private final JwtUtil jwtUtil;
 
-    // РџРѕС‚РѕРєРѕР±РµР·РѕРїР°СЃРЅРѕРµ С…СЂР°РЅРёР»РёС‰Рµ РјРµСЃС‚ СЃС‚РѕР»Р° (0..7)
+    // Потокобезопасное хранилище мест стола (0..7)
     private final Map<Integer, Map<String, Object>> seats = new ConcurrentHashMap<>();
-    // РћС‚РІРµС‚С‹ РЅР° РїРѕС†РµР»СѓР№: "fromId_toId" -> true/false
+    // Ответы на поцелуй: "fromId_toId" -> true/false
     private final Map<String, Boolean> kissChoices = new ConcurrentHashMap<>();
-    // Р’Р·Р°РёРјРЅС‹Рµ РїРѕС†РµР»СѓРё: "minId_maxId"
+    // Взаимные поцелуи: "minId_maxId"
     private final Set<String> mutualKisses = ConcurrentHashMap.newKeySet();
+    // История последних действий за столом (поцелуи и отказы)
+    private final Deque<Map<String, Object>> recentActions = new ConcurrentLinkedDeque<>();
+
     private final AtomicLong roundIdGenerator = new AtomicLong(1);
+    private final AtomicLong actionIdGenerator = new AtomicLong(1);
     private final Random random = new Random();
 
     private volatile int currentSpinnerSeatIndex = 0;
@@ -64,6 +71,10 @@ public class BottleGameController {
             long lastSeen = (lastSeenObj instanceof Number) ? ((Number) lastSeenObj).longValue() : 0L;
             return (now - lastSeen) > SEAT_TIMEOUT_MS;
         });
+
+        if (seats.isEmpty()) {
+            recentActions.clear();
+        }
 
         ensureValidSpinnerSeat();
     }
@@ -126,7 +137,7 @@ public class BottleGameController {
         }
         if (mySeat == -1) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "РЎС‚РѕР» Р·Р°РїРѕР»РЅРµРЅ"));
+                    .body(Map.of("error", true, "message", "Стол заполнен"));
         }
 
         Map<String, Object> playerData = new HashMap<>();
@@ -157,14 +168,14 @@ public class BottleGameController {
 
         if (seats.size() < 2) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Р”РѕР¶РґРёС‚РµСЃСЊ С…РѕС‚СЏ Р±С‹ РµС‰С‘ РѕРґРЅРѕРіРѕ РёРіСЂРѕРєР° Р·Р° СЃС‚РѕР»РѕРј"));
+                    .body(Map.of("error", true, "message", "Дождитесь хотя бы ещё одного игрока за столом"));
         }
 
         long now = System.currentTimeMillis();
         Map<String, Object> currentRound = activeRound;
         if (currentRound != null && now < ((Number) currentRound.get("spinEndsAtMs")).longValue()) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Р‘СѓС‚С‹Р»РєР° СѓР¶Рµ РєСЂСѓС‚РёС‚СЃСЏ"));
+                    .body(Map.of("error", true, "message", "Бутылка уже крутится"));
         }
 
         Map<String, Object> spinnerSeat = seats.get(currentSpinnerSeatIndex);
@@ -173,19 +184,19 @@ public class BottleGameController {
                     ? String.valueOf(spinnerSeat.get("username"))
                     : "";
             return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(Map.of("error", true, "message", "РЎРµР№С‡Р°СЃ С…РѕРґ РёРіСЂРѕРєР° " + expectedUsername));
+                    .body(Map.of("error", true, "message", "Сейчас ход игрока " + expectedUsername));
         }
 
         int spinnerBalance = ((Number) spinnerSeat.get("balance")).intValue();
         if (spinnerBalance < SPIN_COST) {
             advanceSpinnerSeatClockwise();
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РѕС‡РєРѕРІ РґР»СЏ РїСЂРѕРєСЂСѓС‚РєРё"));
+                    .body(Map.of("error", true, "message", "Недостаточно очков для прокрутки"));
         }
 
         long spinnerAccountId = ((Number) spinnerSeat.get("accountId")).longValue();
 
-        // РСЃРєР»СЋС‡Р°РµРј Рё РјРµСЃС‚Рѕ РєСЂСѓС‚СЏС‰РµРіРѕ, Рё РµРіРѕ accountId
+        // Исключаем и место крутящего, и его accountId
         List<Integer> targetCandidates = new ArrayList<>();
         for (Map.Entry<Integer, Map<String, Object>> entry : seats.entrySet()) {
             int seatIdx = entry.getKey();
@@ -197,7 +208,7 @@ public class BottleGameController {
 
         if (targetCandidates.isEmpty()) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Р”РѕР¶РґРёС‚РµСЃСЊ РµС‰С‘ РѕРґРЅРѕРіРѕ РёРіСЂРѕРєР° Р·Р° СЃС‚РѕР»РѕРј"));
+                    .body(Map.of("error", true, "message", "Дождитесь ещё одного игрока за столом"));
         }
 
         spinnerSeat.put("balance", spinnerBalance - SPIN_COST);
@@ -230,7 +241,7 @@ public class BottleGameController {
         round.put("expiresAtMs", now + SPIN_DURATION_MS + KISS_WINDOW_MS);
         activeRound = round;
 
-        // РџРµСЂРµРґР°С‘Рј РїСЂР°РІРѕ СЃР»РµРґСѓСЋС‰РµР№ РїСЂРѕРєСЂСѓС‚РєРё РїРѕ С‡Р°СЃРѕРІРѕР№ СЃС‚СЂРµР»РєРµ
+        // Передаём право следующей прокрутки по часовой стрелке
         advanceSpinnerSeatClockwise();
 
         return ResponseEntity.ok(Map.of(
@@ -249,11 +260,12 @@ public class BottleGameController {
 
         if (fromAccountId.equals(toAccountId)) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "РќРµР»СЊР·СЏ РѕС‚РїСЂР°РІРёС‚СЊ РїРѕС†РµР»СѓР№ СЃР°РјРѕРјСѓ СЃРµР±Рµ"));
+                    .body(Map.of("error", true, "message", "Нельзя отправить поцелуй самому себе"));
         }
 
         if (!accept) {
             kissChoices.remove(fromAccountId + "_" + toAccountId);
+            recordTableAction(fromAccountId, toAccountId, false);
             return ResponseEntity.ok(Map.of(
                     "error", false,
                     "mutual", false
@@ -261,6 +273,8 @@ public class BottleGameController {
         }
 
         kissChoices.put(fromAccountId + "_" + toAccountId, true);
+        recordTableAction(fromAccountId, toAccountId, true);
+
         boolean reverseAccepted = Boolean.TRUE.equals(kissChoices.get(toAccountId + "_" + fromAccountId));
         if (reverseAccepted) {
             mutualKisses.add(pairKey(fromAccountId, toAccountId));
@@ -295,6 +309,7 @@ public class BottleGameController {
         response.put("seats", new ArrayList<>(seats.values()));
         response.put("currentSpinnerSeatIndex", currentSpinnerSeatIndex);
         response.put("mutualAccountIds", mutualIds);
+        response.put("recentActions", new ArrayList<>(recentActions));
 
         Map<String, Object> round = activeRound;
         if (round != null && System.currentTimeMillis() < ((Number) round.get("expiresAtMs")).longValue()) {
@@ -307,7 +322,48 @@ public class BottleGameController {
     @PostMapping("/leave")
     public ResponseEntity<Map<String, Object>> leaveTable(@RequestParam("accountId") Long accountId) {
         seats.entrySet().removeIf(e -> accountId.equals(e.getValue().get("accountId")));
+        if (seats.isEmpty()) {
+            recentActions.clear();
+        }
         ensureValidSpinnerSeat();
         return ResponseEntity.ok(Map.of("error", false));
     }
+
+    private void recordTableAction(long fromAccountId, long toAccountId, boolean accept) {
+        String fromUsername = "Игрок";
+        String fromPhotoUrl = "";
+        String toUsername = "Игрок";
+        String toPhotoUrl = "";
+
+        for (Map<String, Object> seat : seats.values()) {
+            Object idObj = seat.get("accountId");
+            if (idObj instanceof Number) {
+                long id = ((Number) idObj).longValue();
+                if (id == fromAccountId) {
+                    fromUsername = String.valueOf(seat.get("username"));
+                    fromPhotoUrl = String.valueOf(seat.getOrDefault("photoUrl", ""));
+                } else if (id == toAccountId) {
+                    toUsername = String.valueOf(seat.get("username"));
+                    toPhotoUrl = String.valueOf(seat.getOrDefault("photoUrl", ""));
+                }
+            }
+        }
+
+        Map<String, Object> action = new HashMap<>();
+        action.put("id", actionIdGenerator.getAndIncrement());
+        action.put("fromAccountId", fromAccountId);
+        action.put("toAccountId", toAccountId);
+        action.put("fromUsername", fromUsername);
+        action.put("toUsername", toUsername);
+        action.put("fromPhotoUrl", fromPhotoUrl);
+        action.put("toPhotoUrl", toPhotoUrl);
+        action.put("accept", accept);
+        action.put("createdAtMs", System.currentTimeMillis());
+
+        recentActions.addFirst(action);
+        while (recentActions.size() > 10) {
+            recentActions.removeLast();
+        }
+    }
 }
+
