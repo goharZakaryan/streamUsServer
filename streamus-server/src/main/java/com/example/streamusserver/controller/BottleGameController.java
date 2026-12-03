@@ -23,11 +23,27 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequestMapping("/api/v1/games/bottle")
 public class BottleGameController {
 
+    private static final long SEAT_TIMEOUT_MS = 12_000L;
+
     private final UserProfileRepository userProfileRepository;
     private final JwtUtil jwtUtil;
 
     // РџРѕС‚РѕРєРѕР±РµР·РѕРїР°СЃРЅРѕРµ С…СЂР°РЅРёР»РёС‰Рµ РјРµСЃС‚ СЃС‚РѕР»Р° (0..7)
     private final Map<Integer, Map<String, Object>> seats = new ConcurrentHashMap<>();
+
+    private void evictInactivePlayers(Long activeAccountId) {
+        long now = System.currentTimeMillis();
+        seats.entrySet().removeIf(entry -> {
+            Map<String, Object> seat = entry.getValue();
+            if (activeAccountId != null && activeAccountId.equals(seat.get("accountId"))) {
+                seat.put("lastSeenMs", now);
+                return false;
+            }
+            Object lastSeenObj = seat.get("lastSeenMs");
+            long lastSeen = (lastSeenObj instanceof Number) ? ((Number) lastSeenObj).longValue() : 0L;
+            return (now - lastSeen) > SEAT_TIMEOUT_MS;
+        });
+    }
 
     @PostMapping("/join")
     public ResponseEntity<Map<String, Object>> joinTable(
@@ -47,6 +63,8 @@ public class BottleGameController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", true, "message", "Access denied"));
         }
+
+        evictInactivePlayers(accountId);
 
         // РС‰РµРј, РЅРµ Р·Р°РЅСЏР» Р»Рё РёРіСЂРѕРє СѓР¶Рµ РјРµСЃС‚Рѕ, РёР»Рё Р±РµСЂС‘Рј РїРµСЂРІРѕРµ СЃРІРѕР±РѕРґРЅРѕРµ (0..7)
         int mySeat = -1;
@@ -71,6 +89,7 @@ public class BottleGameController {
         playerData.put("username", user.getUsername());
         playerData.put("photoUrl", user.getPhotoUrl() != null ? user.getPhotoUrl() : "");
         playerData.put("balance", 10);
+        playerData.put("lastSeenMs", System.currentTimeMillis());
         seats.put(mySeat, playerData);
 
         return ResponseEntity.ok(Map.of(
@@ -82,7 +101,9 @@ public class BottleGameController {
     }
 
     @GetMapping("/state")
-    public ResponseEntity<Map<String, Object>> getTableState() {
+    public ResponseEntity<Map<String, Object>> getTableState(
+            @RequestParam(value = "accountId", required = false) Long accountId) {
+        evictInactivePlayers(accountId);
         return ResponseEntity.ok(Map.of(
                 "error", false,
                 "seats", new ArrayList<>(seats.values())
