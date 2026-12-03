@@ -1,8 +1,11 @@
 package com.example.streamusserver.security;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -18,9 +21,11 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig implements WebMvcConfigurer {
+
     @Autowired
     private JwtAuthenticationFilter jwtAuthenticationFilter;
-    @org.springframework.beans.factory.annotation.Value("${file.path}")
+
+    @Value("${file.path}")
     private String filePath;
 
     @Bean
@@ -31,7 +36,7 @@ public class SecurityConfig implements WebMvcConfigurer {
                         .requestMatchers("/api/v1/**").permitAll()
                         .requestMatchers("/public/**").permitAll()
                         .requestMatchers("/static/**").permitAll()
-                        .requestMatchers("/**/*.jpg").permitAll()  // Updated to catch all jpg files in any directory
+                        .requestMatchers("/**/*.jpg").permitAll()
                         .requestMatchers("/**/*.jpeg").permitAll()
                         .requestMatchers("/**/*.png").permitAll()
                         .requestMatchers("/**/*.gif").permitAll()
@@ -67,6 +72,11 @@ public class SecurityConfig implements WebMvcConfigurer {
                 .addResourceLocations(uploadLocation, "file:public/", "file:streamus-server/public/")
                 .setCachePeriod(0);
 
+        // Раздача изображений, загруженных в чат (ChatController)
+        registry.addResourceHandler("/uploads/**")
+                .addResourceLocations("file:uploads/", uploadLocation)
+                .setCachePeriod(0);
+
         registry.addResourceHandler("/static/**")
                 .addResourceLocations("classpath:/static/")
                 .setCachePeriod(0);
@@ -82,9 +92,8 @@ public class SecurityConfig implements WebMvcConfigurer {
         return new BCryptPasswordEncoder();
     }
 
-    //hayk30nov
     @Bean
-    public org.springframework.boot.CommandLineRunner fixStoryConstraint(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+    public CommandLineRunner fixStoryConstraint(JdbcTemplate jdbcTemplate) {
         return args -> {
             jdbcTemplate.execute("ALTER TABLE stories_viewed_by DROP CONSTRAINT IF EXISTS stories_viewed_by_viewed_by_id_key");
         };
