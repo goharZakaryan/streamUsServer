@@ -15,8 +15,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 @RestController
 @RequiredArgsConstructor
@@ -24,12 +27,23 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BottleGameController {
 
     private static final long SEAT_TIMEOUT_MS = 12_000L;
+    private static final long KISS_WINDOW_MS = 10_000L;
 
     private final UserProfileRepository userProfileRepository;
     private final JwtUtil jwtUtil;
 
     // РџРѕС‚РѕРєРѕР±РµР·РѕРїР°СЃРЅРѕРµ С…СЂР°РЅРёР»РёС‰Рµ РјРµСЃС‚ СЃС‚РѕР»Р° (0..7)
     private final Map<Integer, Map<String, Object>> seats = new ConcurrentHashMap<>();
+    // РћС‚РІРµС‚С‹ РЅР° РїРѕС†РµР»СѓР№: "fromId_toId" -> true/false
+    private final Map<String, Boolean> kissChoices = new ConcurrentHashMap<>();
+    // Р’Р·Р°РёРјРЅС‹Рµ РїРѕС†РµР»СѓРё: "minId_maxId"
+    private final Set<String> mutualKisses = ConcurrentHashMap.newKeySet();
+    private final AtomicLong roundIdGenerator = new AtomicLong(1);
+    private volatile Map<String, Object> activeRound = null;
+
+    private String pairKey(long id1, long id2) {
+        return Math.min(id1, id2) + "_" + Math.max(id1, id2);
+    }
 
     private void evictInactivePlayers(Long activeAccountId) {
         long now = System.currentTimeMillis();
@@ -66,7 +80,6 @@ public class BottleGameController {
 
         evictInactivePlayers(accountId);
 
-        // РС‰РµРј, РЅРµ Р·Р°РЅСЏР» Р»Рё РёРіСЂРѕРє СѓР¶Рµ РјРµСЃС‚Рѕ, РёР»Рё Р±РµСЂС‘Рј РїРµСЂРІРѕРµ СЃРІРѕР±РѕРґРЅРѕРµ (0..7)
         int mySeat = -1;
         for (int i = 0; i < 8; i++) {
             Map<String, Object> seat = seats.get(i);
@@ -100,14 +113,87 @@ public class BottleGameController {
         ));
     }
 
+    @PostMapping("/spin")
+    public ResponseEntity<Map<String, Object>> registerSpin(
+            @RequestParam("spinnerAccountId") Long spinnerAccountId,
+            @RequestParam("targetAccountId") Long targetAccountId,
+            @RequestParam("spinnerUsername") String spinnerUsername,
+            @RequestParam("targetUsername") String targetUsername) {
+
+        long now = System.currentTimeMillis();
+        kissChoices.remove(spinnerAccountId + "_" + targetAccountId);
+        kissChoices.remove(targetAccountId + "_" + spinnerAccountId);
+
+        Map<String, Object> round = new HashMap<>();
+        round.put("roundId", roundIdGenerator.getAndIncrement());
+        round.put("spinnerAccountId", spinnerAccountId);
+        round.put("targetAccountId", targetAccountId);
+        round.put("spinnerUsername", spinnerUsername);
+        round.put("targetUsername", targetUsername);
+        round.put("expiresAtMs", now + KISS_WINDOW_MS);
+        activeRound = round;
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "round", round
+        ));
+    }
+
+    @PostMapping("/kiss-response")
+    public ResponseEntity<Map<String, Object>> respondToKiss(
+            @RequestParam("fromAccountId") Long fromAccountId,
+            @RequestParam("toAccountId") Long toAccountId,
+            @RequestParam("accept") boolean accept) {
+
+        if (!accept) {
+            kissChoices.remove(fromAccountId + "_" + toAccountId);
+            return ResponseEntity.ok(Map.of(
+                    "error", false,
+                    "mutual", false
+            ));
+        }
+
+        kissChoices.put(fromAccountId + "_" + toAccountId, true);
+        boolean reverseAccepted = Boolean.TRUE.equals(kissChoices.get(toAccountId + "_" + fromAccountId));
+        if (reverseAccepted) {
+            mutualKisses.add(pairKey(fromAccountId, toAccountId));
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "mutual", reverseAccepted
+        ));
+    }
+
     @GetMapping("/state")
     public ResponseEntity<Map<String, Object>> getTableState(
             @RequestParam(value = "accountId", required = false) Long accountId) {
         evictInactivePlayers(accountId);
-        return ResponseEntity.ok(Map.of(
-                "error", false,
-                "seats", new ArrayList<>(seats.values())
-        ));
+
+        List<Long> mutualIds = new ArrayList<>();
+        if (accountId != null) {
+            for (Map<String, Object> seat : seats.values()) {
+                Object otherObj = seat.get("accountId");
+                if (otherObj instanceof Number) {
+                    long otherId = ((Number) otherObj).longValue();
+                    if (otherId != accountId && mutualKisses.contains(pairKey(accountId, otherId))) {
+                        mutualIds.add(otherId);
+                    }
+                }
+            }
+        }
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("error", false);
+        response.put("seats", new ArrayList<>(seats.values()));
+        response.put("mutualAccountIds", mutualIds);
+
+        Map<String, Object> round = activeRound;
+        if (round != null && System.currentTimeMillis() < ((Number) round.get("expiresAtMs")).longValue()) {
+            response.put("activeRound", round);
+        }
+
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/leave")
