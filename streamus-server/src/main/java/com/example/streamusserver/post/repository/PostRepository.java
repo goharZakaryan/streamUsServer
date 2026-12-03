@@ -108,4 +108,3 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @Query("SELECT p.id FROM Post p WHERE p.account.id = :userId OR p.fromUserId = :userId")
     List<Long> findAllPostIdsByUserId(@Param("userId") Long userId);
 }
-

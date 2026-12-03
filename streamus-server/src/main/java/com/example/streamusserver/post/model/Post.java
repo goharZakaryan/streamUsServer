@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Set;
 
 @Entity
-
 public class Post {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -52,10 +51,10 @@ public class Post {
     private List<Comment> comments = new ArrayList<>();
     private int commentsCount;
 
-
-
     @Column(name = "is_anonymous")
     private Integer isAnonymous = 0;
+
+    private int rePostsCount;
 
     public int getIsAnonymous() {
         return isAnonymous != null ? isAnonymous : 0;
@@ -73,20 +72,6 @@ public class Post {
         this.allowComments = allowComments != null ? allowComments : 1;
     }
 
-
-
-  /*  @Column(name = "views_count", columnDefinition = "int default 0")
-    private Integer viewsCount = 0;
-
-    public int getViewsCount() {
-        return viewsCount != null ? viewsCount : 0;
-    }
-
-    public void setViewsCount(Integer viewsCount) {
-        this.viewsCount = viewsCount != null ? viewsCount : 0;
-    }  */
-
-    // Add getter and setter for comments
     public List<Comment> getComments() {
         return comments;
     }
@@ -103,9 +88,6 @@ public class Post {
         this.rePostsCount = rePostsCount;
     }
 
-    private int rePostsCount;
-
-
     public Long getId() {
         return id;
     }
@@ -121,7 +103,8 @@ public class Post {
     public void setAccount(UserProfile account) {
         this.account = account;
     }
- public long getGroupId() {
+
+    public long getGroupId() {
         return groupId;
     }
 

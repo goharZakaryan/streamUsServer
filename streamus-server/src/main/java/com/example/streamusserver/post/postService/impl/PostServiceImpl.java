@@ -5,6 +5,7 @@ import com.example.streamusserver.exception.PostNotFoundException;
 import com.example.streamusserver.exception.UserNotFoundException;
 import com.example.streamusserver.model.UserProfile;
 import com.example.streamusserver.notification.service.NotificationService;
+import com.example.streamusserver.post.dto.request.BoostRequestDto;
 import com.example.streamusserver.post.dto.request.HideItemRequestDto;
 import com.example.streamusserver.post.dto.request.PostRequestDto;
 import com.example.streamusserver.post.dto.request.StreamRequestDto;
@@ -33,6 +34,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -44,13 +46,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
-
-import com.example.streamusserver.post.dto.request.BoostRequestDto;
-import java.time.LocalDateTime;
-import org.springframework.scheduling.annotation.Scheduled;
 
 @Service
 @RequiredArgsConstructor
@@ -71,10 +71,16 @@ public class PostServiceImpl implements PostService {
     @Autowired
     private CommentService commentService;
     private final UserBlockRepository userBlockRepository;
-    // В поля PostServiceImpl:
-    private final Map<Long, BoostInfo> activeBoosts = new ConcurrentHashMap<>();
 
+    private final Map<Long, BoostInfo> activeBoosts = new ConcurrentHashMap<>();
     private volatile boolean boostsLoaded = false;
+
+    private final Map<Long, Integer> postViewsMap = new ConcurrentHashMap<>();
+    private volatile boolean viewsLoaded = false;
+
+    private final Map<Long, String> postCountriesMap = new ConcurrentHashMap<>();
+    private final Map<Long, String> userCountriesMap = new ConcurrentHashMap<>();
+    private volatile boolean countriesLoaded = false;
 
     @Transactional
     @Override
@@ -83,7 +89,7 @@ public class PostServiceImpl implements PostService {
             return createErrorResponse("Invalid access token");
         }
 
-        UserProfile authenticatedUser = userProfileService.findById(postRequest.getAccountId())
+        userProfileService.findById(postRequest.getAccountId())
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
 
         return createSuccessResponse();
@@ -156,7 +162,7 @@ public class PostServiceImpl implements PostService {
         }
     }
 
-    @Scheduled(fixedRate = 60000) // проверка каждую минуту
+    @Scheduled(fixedRate = 60000)
     public void cleanupExpiredBoosts() {
         ensureBoostsLoaded();
         if (activeBoosts.isEmpty()) return;
@@ -227,6 +233,7 @@ public class PostServiceImpl implements PostService {
     }
 
     @Transactional
+    @Override
     public void deletePost(HideItemRequestDto itemRequestDto) {
         if (!jwtUtil.isTokenValid(itemRequestDto.getAccessToken())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to delete items");
@@ -303,7 +310,14 @@ public class PostServiceImpl implements PostService {
     }
 
     @Transactional
+    @Override
     public PostResponseDto savePostToDatabase(PostRequestDto postRequest) {
+        return savePostToDatabase(postRequest, null, null);
+    }
+
+    @Transactional
+    @Override
+    public PostResponseDto savePostToDatabase(PostRequestDto postRequest, String clientIp, String cfCountry) {
         PostResponseDto response = new PostResponseDto();
         UserProfile authenticatedUser = userProfileService.findById(postRequest.getAccountId())
                 .orElseThrow(() -> new UserNotFoundException("Authenticated user not found"));
@@ -314,11 +328,7 @@ public class PostServiceImpl implements PostService {
         }
 
         Post post = new Post();
-
         post.setAllowComments(postRequest.getAllowComments());
-
-        post.setAccount(authenticatedUser);
-        post.setPostText(postRequest.getPostText());
         post.setAccount(authenticatedUser);
         post.setPostText(postRequest.getPostText());
         post.setVideoUrl(postRequest.getVideoUrl());
@@ -338,12 +348,23 @@ public class PostServiceImpl implements PostService {
         mediaItemRepository.saveAll(postImages);
         post.setMediaItem(postImages);
         post.setCreatedAt(LocalDate.now());
-        postRepository.save(post);
+
+        Post savedPost = postRepository.save(post);
+        String authorCountry = resolveCountry(clientIp, cfCountry, null);
+        recordPostCountry(savedPost.getId(), authenticatedUser.getId(), authorCountry);
+
         return response;
     }
 
     @Transactional
+    @Override
     public PostResponseDto saveAudioToDatabase(PostRequestDto postRequest) {
+        return saveAudioToDatabase(postRequest, null, null);
+    }
+
+    @Transactional
+    @Override
+    public PostResponseDto saveAudioToDatabase(PostRequestDto postRequest, String clientIp, String cfCountry) {
         PostResponseDto response = new PostResponseDto();
 
         if (!jwtUtil.isTokenValid(postRequest.getAccessToken())) {
@@ -363,9 +384,7 @@ public class PostServiceImpl implements PostService {
 
         Post post = new Post();
         post.setAccount(user);
-
         post.setAllowComments(postRequest.getAllowComments());
-
         post.setPostText(postRequest.getPostText());
         post.setCreatedAt(LocalDate.now());
 
@@ -390,6 +409,8 @@ public class PostServiceImpl implements PostService {
         post.setMedia(savedMedia);
 
         Post savedPost = postRepository.save(post);
+        String authorCountry = resolveCountry(clientIp, cfCountry, null);
+        recordPostCountry(savedPost.getId(), user.getId(), authorCountry);
 
         response.setError(false);
         response.setMessage("Audio uploaded successfully");
@@ -405,7 +426,6 @@ public class PostServiceImpl implements PostService {
         }
 
         String imageUrl = "public/" + saveFile(file, accountId);
-
         return new UploadResponseDto(false, "Upload successful", imageUrl);
     }
 
@@ -468,139 +488,13 @@ public class PostServiceImpl implements PostService {
         }
 
         List<PostResponse> dtos = postMapper.converttoDto(items);
-        System.out.println("SHORTS SEARCH: query='" + trimmed + "', userId=" + userId
-                + ", dbFound=" + items.size() + ", dtoSize=" + dtos.size());
-
-        if (items.isEmpty()) {
-            postRepository.findAll(PageRequest.of(0, 5)).forEach(p -> {
-                String miInfo = p.getMediaItem() == null ? "null" : p.getMediaItem().stream()
-                        .map(m -> "{type=" + m.getType() + ", img='" + m.getImageUrl() + "', vid='" + m.getVideoUrl() + "'}")
-                        .collect(Collectors.joining(", "));
-                System.out.println("SAMPLE POST id=" + p.getId()
-                        + " | text='" + p.getPostText() + "'"
-                        + " | mediaItems=[" + miInfo + "]");
-            });
-        }
-
         response.setError(false);
         response.setItems(dtos);
         response.setViewMore(false);
         return response;
     }
 
-   /* @Override
-    public StreamResponseDto getItems(StreamRequestDto request) {
-        StreamResponseDto response = new StreamResponseDto();
-
-        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
-        }
-
-        int page = (request.getLimit() > 0 && request.getItemId() > 0)
-                ? request.getItemId() / request.getLimit()
-                : 0;
-        Pageable pageable = PageRequest.of(page, request.getLimit());
-
-        List<Post> items = postRepository.findPostsWithoutMusic(
-                request.getAccountId(),
-                MediaType.AUDIO,
-                pageable
-        );
-
-        response.setError(false);
-        response.setItems(postMapper.converttoDto(items));
-        response.setNotification(notificationService.notificationExists(request.getAccountId()));
-        response.setViewMore(items.size() >= request.getLimit());
-
-        if (!items.isEmpty()) {
-            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
-        }
-
-        return response;
-    }  */
-
-  /*  @Override
-    @Transactional(readOnly = true)
-    public StreamResponseDto getItems(StreamRequestDto request) {
-        StreamResponseDto response = new StreamResponseDto();
-
-        if (!jwtUtil.isTokenValid(request.getAccessToken())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
-        }
-
-        int page = (request.getLimit() > 0 && request.getItemId() > 0)
-                ? request.getItemId() / request.getLimit()
-                : 0;
-        Pageable pageable = PageRequest.of(page, request.getLimit());
-
-        List<Post> items = postRepository.findPostsWithoutMusic(
-                request.getAccountId(),
-                MediaType.AUDIO,
-                pageable
-        );
-
-        List<PostResponse> feedDtos = postMapper.converttoDto(items);
-
-        // Очищаем истёкшие бусты
-        LocalDateTime now = LocalDateTime.now();
-        activeBoosts.entrySet().removeIf(entry -> !entry.getValue().expiresAt.isAfter(now));
-
-        List<PostResponse> finalFeed;
-        if (activeBoosts.isEmpty()) {
-            finalFeed = feedDtos;
-        } else {
-            List<Post> boostedPosts = postRepository.findAllById(activeBoosts.keySet());
-            List<PostResponse> proBoosts = new ArrayList<>();   // $10 / $70
-            List<PostResponse> startBoosts = new ArrayList<>(); // $1 / $7
-
-            for (Post bp : boostedPosts) {
-                BoostInfo info = activeBoosts.get(bp.getId());
-                if (info == null) continue;
-
-                List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(bp));
-                if (!converted.isEmpty()) {
-                    if (info.boostLevel >= 2) {
-                        proBoosts.add(converted.get(0));
-                    } else {
-                        startBoosts.add(converted.get(0));
-                    }
-                }
-            }
-
-            finalFeed = new ArrayList<>();
-            int proIndex = 0;
-            int startIndex = 0;
-
-            for (int i = 0; i < feedDtos.size(); i++) {
-                finalFeed.add(feedDtos.get(i));
-
-                int position = i + 1;
-                if (!proBoosts.isEmpty() && position % 3 == 0) {
-                    finalFeed.add(proBoosts.get(proIndex % proBoosts.size()));
-                    proIndex++;
-                } else if (!startBoosts.isEmpty() && position % 6 == 0) {
-                    finalFeed.add(startBoosts.get(startIndex % startBoosts.size()));
-                    startIndex++;
-                }
-            }
-        }
-
-        response.setError(false);
-        response.setItems(finalFeed);
-        response.setNotification(notificationService.notificationExists(request.getAccountId()));
-        response.setViewMore(items.size() >= request.getLimit());
-
-        if (!items.isEmpty()) {
-            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
-        }
-
-        return response;
-    }  */
-
-
-
-
-
+    @Override
     public String saveFile(MultipartFile file, Long accountId) {
         if (file == null || file.isEmpty()) {
             return "";
@@ -614,13 +508,13 @@ public class PostServiceImpl implements PostService {
             Path targetLocation = uploadPath.resolve(fileName);
 
             Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
-
             return fileName;
         } catch (IOException ex) {
             throw new RuntimeException("Could not store file " + file.getOriginalFilename(), ex);
         }
     }
 
+    @Override
     public boolean updateRepost(Long itemId, String userId) {
         Post item = postRepository.findById(itemId).orElse(null);
         if (item != null) {
@@ -635,9 +529,6 @@ public class PostServiceImpl implements PostService {
     public List<MediaItemDTO> getAllSongs() {
         return MediaItemMapper.convertToMediaItemDTOList(mediaItemRepository.findByType(ImageType.MUSIC));
     }
-
-    private final Map<Long, Integer> postViewsMap = new ConcurrentHashMap<>();
-    private volatile boolean viewsLoaded = false;
 
     private Path getViewsFilePath() {
         return Paths.get(uploadDir).toAbsolutePath().normalize().resolve("post_views.txt");
@@ -674,6 +565,7 @@ public class PostServiceImpl implements PostService {
         }
     }
 
+    @Override
     public void incrementViews(List<Long> postIds) {
         if (postIds == null || postIds.isEmpty()) return;
         ensureViewsLoaded();
@@ -693,37 +585,205 @@ public class PostServiceImpl implements PostService {
         return total;
     }
 
+    private Path getPostCountriesPath() {
+        return Paths.get(uploadDir).toAbsolutePath().normalize().resolve("post_countries.txt");
+    }
+
+    private Path getUserCountriesPath() {
+        return Paths.get(uploadDir).toAbsolutePath().normalize().resolve("user_countries.txt");
+    }
+
+    private synchronized void ensureCountriesLoaded() {
+        if (countriesLoaded) return;
+        countriesLoaded = true;
+        loadCountryFile(getPostCountriesPath(), postCountriesMap);
+        loadCountryFile(getUserCountriesPath(), userCountriesMap);
+    }
+
+    private void loadCountryFile(Path path, Map<Long, String> target) {
+        if (!Files.exists(path)) return;
+        try {
+            for (String line : Files.readAllLines(path)) {
+                String[] parts = line.trim().split("\\|");
+                if (parts.length == 2 && !parts[1].isBlank()) {
+                    target.put(Long.parseLong(parts[0]), parts[1].trim().toUpperCase());
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to load countries from " + path.getFileName() + ": " + e.getMessage());
+        }
+    }
+
+    private synchronized void saveCountryFile(Path path, Map<Long, String> source) {
+        try {
+            Files.createDirectories(path.getParent());
+            List<String> lines = new ArrayList<>(source.size());
+            for (Map.Entry<Long, String> e : source.entrySet()) {
+                lines.add(e.getKey() + "|" + e.getValue());
+            }
+            Files.write(path, lines);
+        } catch (IOException e) {
+            System.err.println("Failed to save countries to " + path.getFileName() + ": " + e.getMessage());
+        }
+    }
+
+    private void recordPostCountry(Long postId, Long userId, String countryCode) {
+        if (countryCode == null || countryCode.isBlank()) return;
+        ensureCountriesLoaded();
+        String code = countryCode.trim().toUpperCase();
+        if (postId != null) {
+            postCountriesMap.put(postId, code);
+            saveCountryFile(getPostCountriesPath(), postCountriesMap);
+        }
+        if (userId != null) {
+            userCountriesMap.put(userId, code);
+            saveCountryFile(getUserCountriesPath(), userCountriesMap);
+        }
+    }
+
     @Override
     @Transactional(readOnly = true)
     public StreamResponseDto getItems(StreamRequestDto request) {
+        return getItems(request, null, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public StreamResponseDto getItems(StreamRequestDto request, String clientIp, String cfCountry) {
         StreamResponseDto response = new StreamResponseDto();
 
         if (!jwtUtil.isTokenValid(request.getAccessToken())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to get post Items ");
         }
 
-        int page = (request.getLimit() > 0 && request.getItemId() > 0)
-                ? request.getItemId() / request.getLimit()
-                : 0;
-        Pageable pageable = PageRequest.of(page, request.getLimit());
+        int limit = request.getLimit() > 0 ? request.getLimit() : 100;
+        int offset = Math.max(0, request.getItemId());
+        int page = offset / limit;
 
-        List<Post> items = postRepository.findPostsWithoutMusic(
+        String viewerCountry = resolveCountry(clientIp, cfCountry, request.getLanguage());
+        if (viewerCountry != null) {
+            ensureCountriesLoaded();
+            if (!viewerCountry.equals(userCountriesMap.get(request.getAccountId()))) {
+                userCountriesMap.put(request.getAccountId(), viewerCountry);
+                saveCountryFile(getUserCountriesPath(), userCountriesMap);
+            }
+        }
+
+        int fetchSize = limit * 2;
+        Pageable pageable = PageRequest.of(page, fetchSize);
+        List<Post> rawPosts = postRepository.findPostsWithoutMusic(
                 request.getAccountId(),
                 MediaType.AUDIO,
                 pageable
         );
 
-
-        if (!items.isEmpty()) {
-            List<Long> viewedPostIds = items.stream()
-                    .map(Post::getId)
-                    .collect(Collectors.toList());
-        }
+        List<Post> items = (viewerCountry != null)
+                ? mixLocalAndInternationalInMemory(rawPosts, viewerCountry, limit)
+                : rawPosts.stream().limit(limit).collect(Collectors.toList());
 
         List<PostResponse> feedDtos = postMapper.converttoDto(items);
-        // Обычные посты всегда: свежие сверху, старые снизу
-        feedDtos.sort((a, b) -> Long.compare(b.getId(), a.getId()));
+        List<PostResponse> finalFeed = applyActiveBoosts(feedDtos);
 
+        response.setError(false);
+        response.setItems(finalFeed);
+        response.setNotification(notificationService.notificationExists(request.getAccountId()));
+        response.setViewMore(rawPosts.size() >= fetchSize);
+
+        if (!items.isEmpty()) {
+            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
+        }
+
+        return response;
+    }
+
+    private List<Post> mixLocalAndInternationalInMemory(List<Post> rawPosts, String viewerCountry, int limit) {
+        ensureCountriesLoaded();
+        ensureViewsLoaded();
+
+        List<Post> mediaPosts = rawPosts.stream()
+                .filter(p -> (p.getMediaItem() != null && !p.getMediaItem().isEmpty())
+                        || (p.getVideoUrl() != null && !p.getVideoUrl().isBlank()))
+                .collect(Collectors.toList());
+
+        List<Post> localPosts = new ArrayList<>();
+        List<Post> intlPosts = new ArrayList<>();
+
+        for (Post p : mediaPosts) {
+            String postCountry = detectPostCountry(p);
+            if (viewerCountry.equalsIgnoreCase(postCountry)) {
+                localPosts.add(p);
+            } else {
+                intlPosts.add(p);
+            }
+        }
+
+        Comparator<Post> byScoreDesc = (a, b) -> Double.compare(scorePost(b), scorePost(a));
+        localPosts.sort(byScoreDesc);
+        intlPosts.sort(byScoreDesc);
+
+        int half = limit / 2;
+        List<Post> pickedLocal = localPosts.subList(0, Math.min(half, localPosts.size()));
+        int maxIntl = limit - pickedLocal.size();
+        List<Post> pickedIntl = intlPosts.subList(0, Math.min(maxIntl, intlPosts.size()));
+
+        if (pickedLocal.size() + pickedIntl.size() < limit && localPosts.size() > pickedLocal.size()) {
+            int extra = Math.min(limit - pickedIntl.size(), localPosts.size());
+            pickedLocal = localPosts.subList(0, extra);
+        }
+
+        return interleaveOneToOne(pickedLocal, pickedIntl);
+    }
+
+    private String detectPostCountry(Post p) {
+        String byPost = postCountriesMap.get(p.getId());
+        if (byPost != null) return byPost;
+
+        Long authorId = p.getAccount() != null ? p.getAccount().getId() : p.getFromUserId();
+        if (authorId != null) {
+            String byAuthor = userCountriesMap.get(authorId);
+            if (byAuthor != null) return byAuthor;
+        }
+
+        if (p.getPostCountry() != null && p.getPostCountry().length() == 2) {
+            return p.getPostCountry().toUpperCase();
+        }
+
+        String text = p.getPostText();
+        if (text != null && !text.isBlank()) {
+            if (text.chars().anyMatch(c -> c >= 0x0531 && c <= 0x058F)) return "AM";
+            if (text.chars().anyMatch(c -> c >= 0x10A0 && c <= 0x10FF)) return "GE";
+            if (text.chars().anyMatch(c -> c >= 0x0400 && c <= 0x04FF)) return "RU";
+        }
+        return null;
+    }
+
+    private double scorePost(Post p) {
+        int likes = p.getLikes() != null ? p.getLikes().size() : 0;
+        int comments = p.getCommentsCount();
+        int views = postViewsMap.getOrDefault(p.getId(), 0);
+        long daysOld = p.getCreatedAt() != null
+                ? Math.max(0, ChronoUnit.DAYS.between(p.getCreatedAt(), LocalDate.now()))
+                : 30;
+        return (likes * 2.0 + comments * 3.0 + views * 0.2 + 1.0) / Math.pow(daysOld + 2.0, 1.3);
+    }
+
+    private List<Post> interleaveOneToOne(List<Post> local, List<Post> intl) {
+        List<Post> result = new ArrayList<>(local.size() + intl.size());
+        Set<Long> seenIds = new HashSet<>();
+
+        int max = Math.max(local.size(), intl.size());
+        for (int i = 0; i < max; i++) {
+            if (i < local.size() && seenIds.add(local.get(i).getId())) {
+                result.add(local.get(i));
+            }
+            if (i < intl.size() && seenIds.add(intl.get(i).getId())) {
+                result.add(intl.get(i));
+            }
+        }
+        return result;
+    }
+
+    private List<PostResponse> applyActiveBoosts(List<PostResponse> feedDtos) {
         ensureBoostsLoaded();
 
         LocalDateTime now = LocalDateTime.now();
@@ -731,78 +791,87 @@ public class PostServiceImpl implements PostService {
             saveBoostsToFile();
         }
 
-        List<PostResponse> finalFeed;
         if (activeBoosts.isEmpty()) {
-            finalFeed = feedDtos;
-        } else {
-            List<Post> boostedPosts = postRepository.findAllById(activeBoosts.keySet());
-            List<PostResponse> proBoosts = new ArrayList<>();   // $10 / $70
-            List<PostResponse> startBoosts = new ArrayList<>(); // $1 / $7
+            return feedDtos;
+        }
 
-            for (Post bp : boostedPosts) {
-                BoostInfo info = activeBoosts.get(bp.getId());
-                if (info == null) continue;
+        List<Post> boostedPosts = postRepository.findAllById(activeBoosts.keySet());
+        List<PostResponse> proBoosts = new ArrayList<>();   // $10 / $70
+        List<PostResponse> startBoosts = new ArrayList<>(); // $1 / $7
 
-                List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(bp));
-                if (!converted.isEmpty()) {
-                    if (info.boostLevel >= 2) {
-                        proBoosts.add(converted.get(0));
-                    } else {
-                        startBoosts.add(converted.get(0));
-                    }
-                }
-            }
+        for (Post bp : boostedPosts) {
+            BoostInfo info = activeBoosts.get(bp.getId());
+            if (info == null) continue;
 
-            // Оставляем в обычном потоке только НЕ-бустнутые посты,
-            // чтобы оригинал не шёл рядом со своей буст-копией
-            List<PostResponse> regularDtos = new ArrayList<>();
-            for (PostResponse dto : feedDtos) {
-                if (!activeBoosts.containsKey(dto.getId())) {
-                    regularDtos.add(dto);
-                }
-            }
-            if (regularDtos.isEmpty()) {
-                regularDtos = feedDtos;
-            }
-
-            finalFeed = new ArrayList<>();
-            int proIndex = 0;
-            int startIndex = 0;
-            int sinceLastBoost = 0;
-
-            int proInterval = 6;   // через каждые 6 обычных постов ($10 / $70)
-            int startInterval = 8; // через каждые 8 обычных постов ($1 / $7)
-
-            for (PostResponse postDto : regularDtos) {
-                finalFeed.add(postDto);
-                sinceLastBoost++;
-
-                if (!proBoosts.isEmpty() && sinceLastBoost >= proInterval) {
-                    finalFeed.add(proBoosts.get(proIndex % proBoosts.size()));
-                    proIndex++;
-                    sinceLastBoost = 0;
-                } else if (!startBoosts.isEmpty() && sinceLastBoost >= startInterval) {
-                    finalFeed.add(startBoosts.get(startIndex % startBoosts.size()));
-                    startIndex++;
-                    sinceLastBoost = 0;
+            List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(bp));
+            if (!converted.isEmpty()) {
+                if (info.boostLevel >= 2) {
+                    proBoosts.add(converted.get(0));
+                } else {
+                    startBoosts.add(converted.get(0));
                 }
             }
         }
 
-        response.setError(false);
-        response.setItems(finalFeed);
-        response.setNotification(notificationService.notificationExists(request.getAccountId()));
-        response.setViewMore(items.size() >= request.getLimit());
-
-        if (!items.isEmpty()) {
-            response.setItemId(Integer.parseInt(String.valueOf(items.get(items.size() - 1).getId())));
+        List<PostResponse> regularDtos = new ArrayList<>();
+        for (PostResponse dto : feedDtos) {
+            if (!activeBoosts.containsKey(dto.getId())) {
+                regularDtos.add(dto);
+            }
+        }
+        if (regularDtos.isEmpty()) {
+            regularDtos = feedDtos;
         }
 
+        List<PostResponse> finalFeed = new ArrayList<>();
+        int proIndex = 0;
+        int startIndex = 0;
+        int sinceLastBoost = 0;
 
+        int proInterval = 6;   // через каждые 6 обычных постов ($10 / $70)
+        int startInterval = 8; // через каждые 8 обычных постов ($1 / $7)
 
-        return response;
+        for (PostResponse postDto : regularDtos) {
+            finalFeed.add(postDto);
+            sinceLastBoost++;
+
+            if (!proBoosts.isEmpty() && sinceLastBoost >= proInterval) {
+                finalFeed.add(proBoosts.get(proIndex % proBoosts.size()));
+                proIndex++;
+                sinceLastBoost = 0;
+            } else if (!startBoosts.isEmpty() && sinceLastBoost >= startInterval) {
+                finalFeed.add(startBoosts.get(startIndex % startBoosts.size()));
+                startIndex++;
+                sinceLastBoost = 0;
+            }
+        }
+        return finalFeed;
     }
 
+    private String resolveCountry(String clientIp, String cfCountry, String language) {
+        if (cfCountry != null && cfCountry.length() == 2 && !"XX".equalsIgnoreCase(cfCountry) && !"T1".equalsIgnoreCase(cfCountry)) {
+            return cfCountry.toUpperCase();
+        }
+        String byIp = resolveCountryByIp(clientIp);
+        if (byIp != null) {
+            return byIp;
+        }
+        if (language == null) return null;
+        return switch (language.toLowerCase()) {
+            case "hy" -> "AM";
+            case "ru" -> "RU";
+            case "uk" -> "UA";
+            case "ka" -> "GE";
+            default -> null;
+        };
+    }
+
+    private String resolveCountryByIp(String clientIp) {
+        // Здесь можно подключить MaxMind GeoLite2 Country (DatabaseReader.country(InetAddress.getByName(clientIp)))
+        return null;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public PostResponse getItemInfo(
             Long accountId,
@@ -828,8 +897,8 @@ public class PostServiceImpl implements PostService {
         return postResponse;
     }
 
+    @Override
     public Post updateItem(Post item) {
         return postRepository.save(item);
     }
 }
-

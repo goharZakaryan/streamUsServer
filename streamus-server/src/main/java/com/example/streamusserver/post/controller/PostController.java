@@ -8,6 +8,7 @@ import com.example.streamusserver.post.dto.request.StreamRequestDto;
 import com.example.streamusserver.post.dto.response.*;
 import com.example.streamusserver.post.model.Post;
 import com.example.streamusserver.post.postService.PostService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
@@ -40,7 +41,6 @@ public class PostController {
     @PostMapping("/edit")
     public ResponseEntity<PostResponseDto> editPost(@RequestBody PostRequestDto postRequest) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(postService.editPost(postRequest));
-
     }
 
     @GetMapping("/posts/search")
@@ -55,31 +55,46 @@ public class PostController {
         return ResponseEntity.ok(postService.boostPost(request));
     }
 
-
     @PostMapping("/post/save")
-    public ResponseEntity<PostResponseDto> createPost(@RequestBody PostRequestDto postRequest) {
+    public ResponseEntity<PostResponseDto> createPost(
+            @RequestBody PostRequestDto postRequest,
+            HttpServletRequest httpRequest) {
         System.out.println("savepost");
-        PostResponseDto response = postService.savePostToDatabase(postRequest);
+        String clientIp = extractClientIp(httpRequest);
+        String cfCountry = httpRequest.getHeader("CF-IPCountry");
+        PostResponseDto response = postService.savePostToDatabase(postRequest, clientIp, cfCountry);
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/post/audio")
-    public ResponseEntity<PostResponseDto> createAudioPost(@RequestBody PostRequestDto postRequest) {
+    public ResponseEntity<PostResponseDto> createAudioPost(
+            @RequestBody PostRequestDto postRequest,
+            HttpServletRequest httpRequest) {
         System.out.println("savepost");
-        PostResponseDto response = postService.saveAudioToDatabase(postRequest);
+        String clientIp = extractClientIp(httpRequest);
+        String cfCountry = httpRequest.getHeader("CF-IPCountry");
+        PostResponseDto response = postService.saveAudioToDatabase(postRequest, clientIp, cfCountry);
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/stream/get")
-    public ResponseEntity<StreamResponseDto> streamGet(@RequestBody StreamRequestDto postRequest) {
-        System.out.println("savepost");
-        StreamResponseDto response = postService.getItems(postRequest);
+    public ResponseEntity<StreamResponseDto> streamGet(
+            @RequestBody StreamRequestDto postRequest,
+            HttpServletRequest httpRequest) {
+        System.out.println("streamGet");
+        String clientIp = extractClientIp(httpRequest);
+        String cfCountry = httpRequest.getHeader("CF-IPCountry");
+        StreamResponseDto response = postService.getItems(postRequest, clientIp, cfCountry);
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/items")
-    public ResponseEntity<StreamResponseDto> getItems(@RequestBody StreamRequestDto request) {
-        StreamResponseDto response = postService.getItems(request);
+    public ResponseEntity<StreamResponseDto> getItems(
+            @RequestBody StreamRequestDto request,
+            HttpServletRequest httpRequest) {
+        String clientIp = extractClientIp(httpRequest);
+        String cfCountry = httpRequest.getHeader("CF-IPCountry");
+        StreamResponseDto response = postService.getItems(request, clientIp, cfCountry);
         return ResponseEntity.ok(response);
     }
 
@@ -108,7 +123,6 @@ public class PostController {
             @RequestParam("accountId") String accountId,
             @RequestParam("accessToken") String accessToken) {
         return ResponseEntity.ok(postService.uploadedFile(file, Long.parseLong(accountId), accessToken));
-
     }
 
     @PostMapping("/upload/music")
@@ -118,7 +132,6 @@ public class PostController {
             @RequestParam("accessToken") String accessToken) {
         System.out.println("music");
         return ResponseEntity.ok(postService.uploadedFile(file, Long.parseLong(accountId), accessToken));
-
     }
 
     @PostMapping("/upload/video")
@@ -128,7 +141,6 @@ public class PostController {
             @RequestParam("accountId") String accountId,
             @RequestParam("accessToken") String accessToken) {
         return ResponseEntity.ok(postService.uploadedVideoFile(videoFile, file, Long.parseLong(accountId), accessToken));
-
     }
 
     @GetMapping("/media/audio/{fileName:.+}")  // ⭐ Հեռացված /public/
@@ -176,9 +188,9 @@ public class PostController {
 
     @GetMapping("/media/songs")  // ⭐ Հեռացված /public/
     public ResponseEntity<List<MediaItemDTO>> getAllSongs() {
-
         return ResponseEntity.ok().body(postService.getAllSongs());
     }
+
     @PostMapping("/item/info")
     public ResponseEntity<PostResponse> getItemInfo(
             @RequestParam Long accountId,
@@ -194,5 +206,17 @@ public class PostController {
                         language
                 )
         );
+    }
+
+    private String extractClientIp(HttpServletRequest request) {
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        return request.getRemoteAddr();
     }
 }

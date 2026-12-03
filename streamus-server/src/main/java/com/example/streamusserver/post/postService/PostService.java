@@ -36,9 +36,15 @@ public interface PostService {
 
     StreamResponseDto getItems(StreamRequestDto request);
 
+    StreamResponseDto getItems(StreamRequestDto request, String clientIp, String cfCountry);
+
     PostResponseDto saveAudioToDatabase(PostRequestDto postRequestDto);
 
+    PostResponseDto saveAudioToDatabase(PostRequestDto postRequestDto, String clientIp, String cfCountry);
+
     PostResponseDto savePostToDatabase(PostRequestDto postRequest);
+
+    PostResponseDto savePostToDatabase(PostRequestDto postRequest, String clientIp, String cfCountry);
 
     PostResponseDto editPost(PostRequestDto postRequest);
 
