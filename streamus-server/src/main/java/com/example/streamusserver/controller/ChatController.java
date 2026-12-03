@@ -392,6 +392,9 @@ public class ChatController {
             chatItem.put("date", lastMsg.date);
             chatItem.put("timeAgo", lastMsg.timeAgo);
 
+            chatItem.put("unreadMessagesCount", unreadCount);
+            chatItem.put("messagesCount", msgs.size());
+
             chatsList.add(chatItem);
         }
 
