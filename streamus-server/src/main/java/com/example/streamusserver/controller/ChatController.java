@@ -153,6 +153,8 @@ public class ChatController {
             @RequestParam(value = "stickerImgUrl", defaultValue = "") String stickerImgUrl,
             @RequestParam(value = "stickerId", defaultValue = "0") Long stickerId,
             @RequestParam(value = "replyToMsgId", defaultValue = "0") Integer replyToMsgId,
+            @RequestParam(value = "audioUrl", defaultValue = "") String audioUrl,
+            @RequestParam(value = "audioDuration", defaultValue = "0") Integer audioDuration,
             @RequestParam(value = "isForwarded", defaultValue = "0") Integer isForwarded
     ) {
         Long peerId = resolvePeerId(accountId, profileId, chatFromUserId, chatToUserId);
@@ -194,6 +196,8 @@ public class ChatController {
         msgObj.timeAgo = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
         msgObj.replyToMsgId = replyToMsgId != null ? replyToMsgId : 0;
         msgObj.isForwarded = (isForwarded != null && isForwarded == 1);
+        msgObj.audioUrl = audioUrl;
+        msgObj.audioDuration = audioDuration != null ? audioDuration : 0;
 
         // Если это ответ на сообщение, подтягиваем данные исходного сообщения
         if (msgObj.replyToMsgId > 0) {
@@ -299,6 +303,37 @@ public class ChatController {
             ));
         } catch (IOException e) {
             log.error("Ошибка загрузки изображения в чат", e);
+            return ResponseEntity.ok(Map.of("error", true, "error_code", 500));
+        }
+    }
+
+    @PostMapping("/msg/uploadAudio")
+    public ResponseEntity<Object> uploadMessageAudio(
+            @RequestParam("uploaded_file") MultipartFile file,
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken
+    ) {
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.ok(Map.of("error", true, "error_code", 400));
+        }
+
+        try {
+            Path dirPath = Paths.get(uploadDir, "voice");
+            Files.createDirectories(dirPath);
+
+            String fileName = UUID.randomUUID() + ".m4a";
+            Path filePath = dirPath.resolve(fileName);
+            Files.write(filePath, file.getBytes());
+
+            String audioUrl = "https://cabana-contents-creme.ngrok-free.dev/uploads/voice/" + fileName;
+
+            return ResponseEntity.ok(Map.of(
+                    "error", false,
+                    "error_code", 0,
+                    "audioUrl", audioUrl
+            ));
+        } catch (IOException e) {
+            log.error("Ошибка загрузки голосового сообщения", e);
             return ResponseEntity.ok(Map.of("error", true, "error_code", 500));
         }
     }
@@ -752,6 +787,9 @@ public class ChatController {
         public int createAt;
         public String date;
         public String timeAgo;
+        // Добавьте эти два поля:
+        public String audioUrl = "";
+        public int audioDuration = 0;
 
         // Поля для удаления, ответа и пересылки
         @JsonIgnore
