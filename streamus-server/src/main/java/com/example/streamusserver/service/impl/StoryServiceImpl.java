@@ -12,6 +12,7 @@ import com.example.streamusserver.model.UserProfile;
 import com.example.streamusserver.post.model.enums.ImageType;
 import com.example.streamusserver.repository.StoryRepository;
 import com.example.streamusserver.repository.StoryViewRepository;
+import com.example.streamusserver.service.FollowRequestService;
 import com.example.streamusserver.service.StoryService;
 import com.example.streamusserver.service.UserProfileService;
 import com.example.streamusserver.util.FileStorageService;
@@ -40,6 +41,9 @@ public class StoryServiceImpl implements StoryService {
     @Autowired
     private StoryViewRepository storyViewRepository;
 
+    @Autowired
+    private FollowRequestService followRequestService;
+
     public Story createStory(Long userId, String storyType, MultipartFile mediaFile) {
         try {
             // Upload media file
@@ -57,6 +61,12 @@ public class StoryServiceImpl implements StoryService {
     }
 
     public List<StoryGroup> getStoriesForUser(Long currentUserId, List<Long> followingUserIds) {
+        if (followingUserIds == null || followingUserIds.isEmpty()) {
+            followingUserIds = followRequestService.findAllFollowings(currentUserId).stream()
+                    .map(UserProfile::getId)
+                    .collect(Collectors.toList());
+        }
+
         // Deactivate expired stories
         storyRepository.deactivateExpiredStories(LocalDateTime.now());
 

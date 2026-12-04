@@ -41,7 +41,7 @@ public class StoryController {
     @GetMapping("/feed/{userId}")
     public ResponseEntity<List<StoryGroup>> getStoriesFeed(
             @PathVariable Long userId,
-            @RequestParam List<Long> followingIds) {
+            @RequestParam(required = false) List<Long> followingIds) {
 
         List<StoryGroup> stories = storyService.getStoriesForUser(userId, followingIds);
         return ResponseEntity.ok(stories);
