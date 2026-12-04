@@ -3,6 +3,9 @@ package com.example.streamusserver.controller;
 import com.example.streamusserver.dto.ProfileDto;
 import com.example.streamusserver.service.ContentModerationService;
 import com.example.streamusserver.service.UserProfileService;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.firebase.messaging.Message;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,13 +24,6 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-
-import com.google.firebase.messaging.FirebaseMessaging;
-import com.google.firebase.messaging.Message;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-
-import java.util.Map;
 
 @Slf4j
 @RestController
@@ -87,27 +83,32 @@ public class ChatController {
         List<ChatMessagePayload> allMessages = CHAT_MESSAGES.computeIfAbsent(resolvedChatId, k -> new CopyOnWriteArrayList<>());
         boolean isBlocked = ModerationController.isBlockedBetween(accountId, peerId);
 
-        // Обновляем URL фото отправителей на актуальные из профиля
+        // Фильтруем сообщения, которые пользователь скрыл ("Удалить для себя" или удалено отправителем "Для получателя")
+        List<ChatMessagePayload> visibleMessages = new ArrayList<>();
         for (ChatMessagePayload msg : allMessages) {
+            if (msg.hiddenForUsers.contains(accountId)) {
+                continue;
+            }
             if (msg.fromUserPhotoUrl == null || msg.fromUserPhotoUrl.isEmpty()) {
                 fillSenderInfo(msg, msg.fromUserId);
             }
+            visibleMessages.add(msg);
         }
 
-        List<ChatMessagePayload> reversed = new ArrayList<>(allMessages);
+        List<ChatMessagePayload> reversed = new ArrayList<>(visibleMessages);
         Collections.reverse(reversed);
         if (reversed.size() > 20) {
             reversed = reversed.subList(0, 20);
         }
 
-        int lastMsgId = allMessages.isEmpty() ? 0 : allMessages.get(allMessages.size() - 1).id;
+        int lastMsgId = visibleMessages.isEmpty() ? 0 : visibleMessages.get(visibleMessages.size() - 1).id;
 
         Map<String, Object> response = new HashMap<>();
         response.put("error", false);
         response.put("error_code", 0);
         response.put("chatId", resolvedChatId);
         response.put("msgId", lastMsgId);
-        response.put("messagesCount", allMessages.size());
+        response.put("messagesCount", visibleMessages.size());
         response.put("chatFromUserId", accountId);
         response.put("chatToUserId", peerId);
         response.put("newMessagesCount", 0);
@@ -150,7 +151,9 @@ public class ChatController {
             @RequestParam(value = "chatFromUserId", defaultValue = "0") Long chatFromUserId,
             @RequestParam(value = "chatToUserId", defaultValue = "0") Long chatToUserId,
             @RequestParam(value = "stickerImgUrl", defaultValue = "") String stickerImgUrl,
-            @RequestParam(value = "stickerId", defaultValue = "0") Long stickerId
+            @RequestParam(value = "stickerId", defaultValue = "0") Long stickerId,
+            @RequestParam(value = "replyToMsgId", defaultValue = "0") Integer replyToMsgId,
+            @RequestParam(value = "isForwarded", defaultValue = "0") Integer isForwarded
     ) {
         Long peerId = resolvePeerId(accountId, profileId, chatFromUserId, chatToUserId);
 
@@ -189,6 +192,22 @@ public class ChatController {
         msgObj.createAt = (int) Instant.now().getEpochSecond();
         msgObj.date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
         msgObj.timeAgo = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        msgObj.replyToMsgId = replyToMsgId != null ? replyToMsgId : 0;
+        msgObj.isForwarded = (isForwarded != null && isForwarded == 1);
+
+        // Если это ответ на сообщение, подтягиваем данные исходного сообщения
+        if (msgObj.replyToMsgId > 0) {
+            List<ChatMessagePayload> existingMsgs = CHAT_MESSAGES.getOrDefault(resolvedChatId, Collections.emptyList());
+            for (ChatMessagePayload target : existingMsgs) {
+                if (target.id == msgObj.replyToMsgId) {
+                    msgObj.replyToUserName = (target.fromUserFullname != null && !target.fromUserFullname.isEmpty())
+                            ? target.fromUserFullname : "Пользователь #" + target.fromUserId;
+                    msgObj.replyToText = (target.message != null && !target.message.isEmpty())
+                            ? target.message : (target.stickerId != 0 ? "Стикер" : "Фотография");
+                    break;
+                }
+            }
+        }
 
         CHAT_MESSAGES.computeIfAbsent(resolvedChatId, k -> new CopyOnWriteArrayList<>()).add(msgObj);
 
@@ -206,6 +225,50 @@ public class ChatController {
         response.put("message", msgObj);
 
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Удаление сообщения:
+     * deleteType = 1 -> удалить только для себя (accountId)
+     * deleteType = 2 -> удалить только для получившего (собеседника)
+     * deleteType = 3 -> удалить для обеих участников (полное удаление)
+     */
+    @PostMapping("/msg/remove")
+    public ResponseEntity<Object> removeMessage(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken,
+            @RequestParam("chatId") Integer chatId,
+            @RequestParam("msgId") Integer msgId,
+            @RequestParam("deleteType") Integer deleteType
+    ) {
+        List<ChatMessagePayload> messages = CHAT_MESSAGES.get(chatId);
+        if (messages != null) {
+            for (ChatMessagePayload msg : messages) {
+                if (msg.id == msgId) {
+                    if (deleteType == 3) {
+                        messages.remove(msg);
+                        log.info("Сообщение ID={} удалено для обеих участников в чате {}", msgId, chatId);
+                    } else if (deleteType == 1) {
+                        msg.hiddenForUsers.add(accountId);
+                        log.info("Сообщение ID={} скрыто для пользователя ID={}", msgId, accountId);
+                    } else if (deleteType == 2) {
+                        if (msg.fromUserId != null && msg.fromUserId.equals(accountId)) {
+                            Long peerId = resolvePeerIdFromChat(chatId, accountId);
+                            if (peerId > 0) {
+                                msg.hiddenForUsers.add(peerId);
+                                log.info("Сообщение ID={} скрыто для получателя ID={}", msgId, peerId);
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "error_code", 0
+        ));
     }
 
     @PostMapping("/msg/uploadImg")
@@ -256,7 +319,7 @@ public class ChatController {
     }
 
     /**
-     * 8. Получение новых сообщений в реальном времени для открытого чата (Polling)
+     * Получение новых сообщений в реальном времени и синхронизация удалений (Polling)
      */
     @PostMapping("/chat/getNew")
     public ResponseEntity<Object> getNewMessages(
@@ -270,7 +333,8 @@ public class ChatController {
             return ResponseEntity.ok(Map.of(
                     "error", false,
                     "messages", Collections.emptyList(),
-                    "seenIds", Collections.emptyList()
+                    "seenIds", Collections.emptyList(),
+                    "existingIds", Collections.emptyList()
             ));
         }
 
@@ -280,15 +344,25 @@ public class ChatController {
                     "error", false,
                     "blocked", true,
                     "messages", Collections.emptyList(),
-                    "seenIds", Collections.emptyList()
+                    "seenIds", Collections.emptyList(),
+                    "existingIds", Collections.emptyList()
             ));
         }
 
         List<ChatMessagePayload> allMessages = CHAT_MESSAGES.getOrDefault(chatId, Collections.emptyList());
         List<ChatMessagePayload> newMessages = new ArrayList<>();
         List<Integer> seenIds = new ArrayList<>();
+        List<Integer> existingIds = new ArrayList<>();
 
         for (ChatMessagePayload msg : allMessages) {
+            // Пропускаем сообщения, скрытые для текущего пользователя
+            if (msg.hiddenForUsers.contains(accountId)) {
+                continue;
+            }
+
+            // Фиксируем все видимые для данного пользователя ID сообщений (для синхронизации удаления)
+            existingIds.add(msg.id);
+
             // Собираем новые сообщения от собеседника
             if (msg.id > lastMsgId) {
                 if (msg.fromUserPhotoUrl == null || msg.fromUserPhotoUrl.isEmpty()) {
@@ -296,6 +370,7 @@ public class ChatController {
                 }
                 newMessages.add(msg);
             }
+
             // Собираем ID наших сообщений, которые собеседник уже прочитал
             if (msg.fromUserId != null && msg.fromUserId.equals(accountId) && msg.seenAt > 0) {
                 seenIds.add(msg.id);
@@ -307,12 +382,13 @@ public class ChatController {
         response.put("error_code", 0);
         response.put("messages", newMessages);
         response.put("seenIds", seenIds);
+        response.put("existingIds", existingIds);
 
         return ResponseEntity.ok(response);
     }
 
     /**
-     * 9. Получение списка всех диалогов пользователя (METHOD_DIALOGS_NEW_GET)
+     * Получение списка всех диалогов пользователя (METHOD_DIALOGS_NEW_GET)
      */
     @PostMapping("/dialogs_new/get")
     public ResponseEntity<Object> getDialogs(
@@ -320,7 +396,6 @@ public class ChatController {
             @RequestParam("accessToken") String accessToken,
             @RequestParam(value = "messageCreateAt", defaultValue = "0") Integer messageCreateAt
     ) {
-        // При пагинации (скролле вниз) возвращаем пустой список, т.к. все чаты отдаются сразу
         if (messageCreateAt != null && messageCreateAt > 0) {
             return ResponseEntity.ok(Map.of(
                     "error", false,
@@ -330,12 +405,10 @@ public class ChatController {
             ));
         }
 
-       // List> chatsList = new ArrayList<>();
-      //  List> chatsList = new ArrayList<>();
-        List< Map<String, Object>> chatsList = new ArrayList<>();
+        List<Map<String, Object>> chatsList = new ArrayList<>();
 
         for (Map.Entry<String, Integer> entry : PAIR_TO_CHAT_ID.entrySet()) {
-            String pairKey = entry.getKey(); // формат "minId_maxId"
+            String pairKey = entry.getKey();
             Integer cId = entry.getValue();
 
             String[] parts = pairKey.split("_");
@@ -344,24 +417,29 @@ public class ChatController {
             long u1 = Long.parseLong(parts[0]);
             long u2 = Long.parseLong(parts[1]);
 
-            // Проверяем, участвует ли текущий пользователь в этом диалоге
             if (u1 != accountId && u2 != accountId) continue;
 
             long peerId = (u1 == accountId) ? u2 : u1;
-            List<ChatMessagePayload> msgs = CHAT_MESSAGES.getOrDefault(cId, Collections.emptyList());
-            if (msgs.isEmpty()) continue;
+            List<ChatMessagePayload> rawMsgs = CHAT_MESSAGES.getOrDefault(cId, Collections.emptyList());
 
-            ChatMessagePayload lastMsg = msgs.get(msgs.size() - 1);
+            // Отбираем только сообщения, которые не скрыты для accountId
+            List<ChatMessagePayload> visibleMsgs = new ArrayList<>();
+            for (ChatMessagePayload m : rawMsgs) {
+                if (!m.hiddenForUsers.contains(accountId)) {
+                    visibleMsgs.add(m);
+                }
+            }
+            if (visibleMsgs.isEmpty()) continue;
 
-            // Считаем непрочитанные входящие сообщения
+            ChatMessagePayload lastMsg = visibleMsgs.get(visibleMsgs.size() - 1);
+
             int unreadCount = 0;
-            for (ChatMessagePayload m : msgs) {
+            for (ChatMessagePayload m : visibleMsgs) {
                 if (m.fromUserId != null && m.fromUserId.equals(peerId) && m.seenAt == 0) {
                     unreadCount++;
                 }
             }
 
-            // Получаем данные собеседника из профиля
             String peerUsername = "";
             String peerFullname = "Пользователь #" + peerId;
             String peerPhotoUrl = "";
@@ -397,7 +475,6 @@ public class ChatController {
                 log.warn("Не удалось загрузить профиль собеседника ID={}: {}", peerId, e.getMessage());
             }
 
-            // Если последнее сообщение было картинкой или стикером без текста
             String previewText = lastMsg.message;
             if ((previewText == null || previewText.isEmpty()) && lastMsg.imgUrl != null && !lastMsg.imgUrl.isEmpty()) {
                 previewText = (lastMsg.stickerId != 0) ? "Стикер" : "Фотография";
@@ -424,14 +501,12 @@ public class ChatController {
             chatItem.put("createAt", lastMsg.createAt);
             chatItem.put("date", lastMsg.date);
             chatItem.put("timeAgo", lastMsg.timeAgo);
-
             chatItem.put("unreadMessagesCount", unreadCount);
-            chatItem.put("messagesCount", msgs.size());
+            chatItem.put("messagesCount", visibleMsgs.size());
 
             chatsList.add(chatItem);
         }
 
-        // Сортируем диалоги: самые свежие сверху
         chatsList.sort((a, b) -> Integer.compare(
                 ((Number) b.get("lastMessageCreateAt")).intValue(),
                 ((Number) a.get("lastMessageCreateAt")).intValue()
@@ -470,6 +545,7 @@ public class ChatController {
 
             List<ChatMessagePayload> msgs = CHAT_MESSAGES.getOrDefault(entry.getValue(), Collections.emptyList());
             for (ChatMessagePayload m : msgs) {
+                if (m.hiddenForUsers.contains(accountId)) continue;
                 if (m.fromUserId != null && m.fromUserId.equals(peerId) && m.seenAt == 0) {
                     totalUnread++;
                     if (latestUnread == null || m.id > latestUnread.id) {
@@ -541,8 +617,6 @@ public class ChatController {
         return ResponseEntity.ok(Map.of("error", false, "error_code", 0));
     }
 
-    // --- Подтягиваем фото и имя отправителя из существующего UserProfileService ---
-
     private void fillSenderInfo(ChatMessagePayload msgObj, Long userId) {
         msgObj.fromUserUsername = "";
         msgObj.fromUserFullname = "";
@@ -565,7 +639,6 @@ public class ChatController {
                     photo = profile.getPhotoUrl();
                 }
 
-                // Если путь относительный (например, "/public/photo.jpg"), добавляем домен сервера
                 if (!photo.isEmpty() && !photo.startsWith("http")) {
                     if (!photo.startsWith("/")) {
                         photo = "/" + photo;
@@ -589,6 +662,20 @@ public class ChatController {
         }
         if (fromUserId != null && fromUserId != 0 && !fromUserId.equals(accountId)) {
             return fromUserId;
+        }
+        return 0L;
+    }
+
+    private Long resolvePeerIdFromChat(int chatId, long accountId) {
+        for (Map.Entry<String, Integer> entry : PAIR_TO_CHAT_ID.entrySet()) {
+            if (entry.getValue() == chatId) {
+                String[] parts = entry.getKey().split("_");
+                if (parts.length == 2) {
+                    long u1 = Long.parseLong(parts[0]);
+                    long u2 = Long.parseLong(parts[1]);
+                    return (u1 == accountId) ? u2 : u1;
+                }
+            }
         }
         return 0L;
     }
@@ -634,7 +721,6 @@ public class ChatController {
                     .putData("messageText", messageText)
                     .build();
 
-
             if (com.google.firebase.FirebaseApp.getApps().isEmpty()) {
                 log.warn("Firebase не инициализирован, пуш пользователю ID={} пропущен", recipientId);
                 return;
@@ -642,12 +728,12 @@ public class ChatController {
 
             String responseId = FirebaseMessaging.getInstance().send(fcmMessage);
             log.info("FCM пуш успешно отправлен пользователю ID={}, messageId={}", recipientId, responseId);
-        }  catch (Exception e) {
-        log.error("Ошибка отправки FCM пуша пользователю ID={}: {}", recipientId, e.getMessage(), e);
-        if (e.getMessage() != null && (e.getMessage().contains("UNREGISTERED") || e.getMessage().contains("INVALID_ARGUMENT"))) {
-            USER_FCM_TOKENS.remove(recipientId);
+        } catch (Exception e) {
+            log.error("Ошибка отправки FCM пуша пользователю ID={}: {}", recipientId, e.getMessage(), e);
+            if (e.getMessage() != null && (e.getMessage().contains("UNREGISTERED") || e.getMessage().contains("INVALID_ARGUMENT"))) {
+                USER_FCM_TOKENS.remove(recipientId);
+            }
         }
-    }
     }
 
     public static class ChatMessagePayload {
@@ -666,5 +752,13 @@ public class ChatController {
         public int createAt;
         public String date;
         public String timeAgo;
+
+        // Поля для удаления, ответа и пересылки
+        @JsonIgnore
+        public Set<Long> hiddenForUsers = ConcurrentHashMap.newKeySet();
+        public int replyToMsgId = 0;
+        public String replyToUserName = "";
+        public String replyToText = "";
+        public boolean isForwarded = false;
     }
 }
