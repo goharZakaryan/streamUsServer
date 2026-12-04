@@ -415,6 +415,40 @@ public class ChatController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/chat/unreadCount")
+    public ResponseEntity<Object> getUnreadMessagesCount(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken
+    ) {
+        int totalUnread = 0;
+
+        for (Map.Entry<String, Integer> entry : PAIR_TO_CHAT_ID.entrySet()) {
+            String[] parts = entry.getKey().split("_");
+            if (parts.length != 2) continue;
+
+            long u1 = Long.parseLong(parts[0]);
+            long u2 = Long.parseLong(parts[1]);
+            if (u1 != accountId && u2 != accountId) continue;
+
+            long peerId = (u1 == accountId) ? u2 : u1;
+            // Не считаем сообщения от заблокированных пользователей
+            if (ModerationController.isBlockedBetween(accountId, peerId)) continue;
+
+            List<ChatMessagePayload> msgs = CHAT_MESSAGES.getOrDefault(entry.getValue(), Collections.emptyList());
+            for (ChatMessagePayload m : msgs) {
+                if (m.fromUserId != null && m.fromUserId.equals(peerId) && m.seenAt == 0) {
+                    totalUnread++;
+                }
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "error_code", 0,
+                "unreadCount", totalUnread
+        ));
+    }
+
     @PostMapping("/chat/remove")
     public ResponseEntity<Object> removeChat(
             @RequestParam("accountId") Long accountId,
