@@ -634,6 +634,12 @@ public class ChatController {
                     .putData("messageText", messageText)
                     .build();
 
+
+            if (com.google.firebase.FirebaseApp.getApps().isEmpty()) {
+                log.warn("Firebase не инициализирован, пуш пользователю ID={} пропущен", recipientId);
+                return;
+            }
+
             String responseId = FirebaseMessaging.getInstance().send(fcmMessage);
             log.info("FCM пуш успешно отправлен пользователю ID={}, messageId={}", recipientId, responseId);
         }  catch (Exception e) {
