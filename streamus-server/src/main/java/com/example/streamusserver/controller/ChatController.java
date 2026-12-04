@@ -22,11 +22,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.firebase.messaging.Message;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+
+import java.util.Map;
+
 @Slf4j
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/v1")
 public class ChatController {
+
+    private static final Map<Long, String> USER_FCM_TOKENS = new ConcurrentHashMap<>();
 
     private final ContentModerationService contentModerationService;
     private final UserProfileService userProfileService;
@@ -39,6 +48,28 @@ public class ChatController {
 
     @Value("${app.upload.dir:uploads}")
     private String uploadDir;
+
+    @PostMapping("/account/setGcmToken")
+    public ResponseEntity<Object> setGcmToken(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam(value = "accessToken", required = false) String accessToken,
+            @RequestParam(value = "fcm_regId", required = false) String fcmRegId,
+            @RequestParam(value = "gcm_regId", required = false) String gcmRegId
+    ) {
+        String token = (fcmRegId != null && !fcmRegId.isEmpty()) ? fcmRegId : gcmRegId;
+
+        if (accountId != null && token != null && !token.isEmpty()) {
+            USER_FCM_TOKENS.put(accountId, token);
+            log.info("Сохранён FCM-токен для пользователя ID={}", accountId);
+        } else {
+            log.warn("Пустой FCM-токен или accountId при вызове setGcmToken");
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "error_code", 0
+        ));
+    }
 
     @PostMapping("/chat/get")
     public ResponseEntity<Object> getChat(
@@ -157,11 +188,13 @@ public class ChatController {
         msgObj.seenAt = 0;
         msgObj.createAt = (int) Instant.now().getEpochSecond();
         msgObj.date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-      //  msgObj.timeAgo = "Только что";
-        // Внутри newMessage() замените строку msgObj.timeAgo = "Только что"; на:
         msgObj.timeAgo = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
 
         CHAT_MESSAGES.computeIfAbsent(resolvedChatId, k -> new CopyOnWriteArrayList<>()).add(msgObj);
+
+        if (peerId != null && !peerId.equals(accountId)) {
+            sendFcmPush(peerId, resolvedChatId, newMsgId, accountId, msgObj);
+        }
 
         Map<String, Object> response = new HashMap<>();
         response.put("error", false);
@@ -421,6 +454,8 @@ public class ChatController {
             @RequestParam("accessToken") String accessToken
     ) {
         int totalUnread = 0;
+        ChatMessagePayload latestUnread = null;
+        int latestChatId = 0;
 
         for (Map.Entry<String, Integer> entry : PAIR_TO_CHAT_ID.entrySet()) {
             String[] parts = entry.getKey().split("_");
@@ -431,22 +466,43 @@ public class ChatController {
             if (u1 != accountId && u2 != accountId) continue;
 
             long peerId = (u1 == accountId) ? u2 : u1;
-            // Не считаем сообщения от заблокированных пользователей
             if (ModerationController.isBlockedBetween(accountId, peerId)) continue;
 
             List<ChatMessagePayload> msgs = CHAT_MESSAGES.getOrDefault(entry.getValue(), Collections.emptyList());
             for (ChatMessagePayload m : msgs) {
                 if (m.fromUserId != null && m.fromUserId.equals(peerId) && m.seenAt == 0) {
                     totalUnread++;
+                    if (latestUnread == null || m.id > latestUnread.id) {
+                        latestUnread = m;
+                        latestChatId = entry.getValue();
+                    }
                 }
             }
         }
 
-        return ResponseEntity.ok(Map.of(
-                "error", false,
-                "error_code", 0,
-                "unreadCount", totalUnread
-        ));
+        Map<String, Object> response = new HashMap<>();
+        response.put("error", false);
+        response.put("error_code", 0);
+        response.put("unreadCount", totalUnread);
+
+        if (latestUnread != null) {
+            if (latestUnread.fromUserFullname == null || latestUnread.fromUserFullname.isEmpty()) {
+                fillSenderInfo(latestUnread, latestUnread.fromUserId);
+            }
+            String senderName = (latestUnread.fromUserFullname != null && !latestUnread.fromUserFullname.isEmpty())
+                    ? latestUnread.fromUserFullname : "Новое сообщение";
+            String text = (latestUnread.message != null && !latestUnread.message.isEmpty())
+                    ? latestUnread.message
+                    : (latestUnread.stickerId != 0 ? "Стикер" : "Фотография");
+
+            response.put("lastMsgId", latestUnread.id);
+            response.put("chatId", latestChatId);
+            response.put("senderId", latestUnread.fromUserId);
+            response.put("senderName", senderName);
+            response.put("lastMessage", text);
+        }
+
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/chat/remove")
@@ -546,6 +602,46 @@ public class ChatController {
         String pairKey = min + "_" + max;
 
         return PAIR_TO_CHAT_ID.computeIfAbsent(pairKey, k -> CHAT_ID_GENERATOR.incrementAndGet());
+    }
+
+    private void sendFcmPush(Long recipientId, int chatId, int msgId, Long senderId, ChatMessagePayload msgObj) {
+        String recipientToken = USER_FCM_TOKENS.get(recipientId);
+        if (recipientToken == null || recipientToken.isEmpty()) {
+            log.warn("FCM-токен для получателя ID={} не найден, пуш не отправлен", recipientId);
+            return;
+        }
+
+        String senderName = (msgObj.fromUserFullname != null && !msgObj.fromUserFullname.isEmpty())
+                ? msgObj.fromUserFullname
+                : "Новое сообщение";
+
+        String messageText;
+        if (msgObj.message != null && !msgObj.message.isEmpty()) {
+            messageText = msgObj.message;
+        } else if (msgObj.stickerId != 0) {
+            messageText = "Стикер";
+        } else {
+            messageText = "Фотография";
+        }
+
+        try {
+            Message fcmMessage = Message.builder()
+                    .setToken(recipientToken)
+                    .putData("chatId", String.valueOf(chatId))
+                    .putData("msgId", String.valueOf(msgId))
+                    .putData("senderId", String.valueOf(senderId))
+                    .putData("senderName", senderName)
+                    .putData("messageText", messageText)
+                    .build();
+
+            String responseId = FirebaseMessaging.getInstance().send(fcmMessage);
+            log.info("FCM пуш успешно отправлен пользователю ID={}, messageId={}", recipientId, responseId);
+        }  catch (Exception e) {
+        log.error("Ошибка отправки FCM пуша пользователю ID={}: {}", recipientId, e.getMessage(), e);
+        if (e.getMessage() != null && (e.getMessage().contains("UNREGISTERED") || e.getMessage().contains("INVALID_ARGUMENT"))) {
+            USER_FCM_TOKENS.remove(recipientId);
+        }
+    }
     }
 
     public static class ChatMessagePayload {
