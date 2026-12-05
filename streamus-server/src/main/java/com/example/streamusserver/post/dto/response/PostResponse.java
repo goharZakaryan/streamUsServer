@@ -20,6 +20,15 @@ public class PostResponse {
     private UserProfile owner;
     private int isAnonymous;
     private String createdAt;
+    private int shareCount;
+
+    public int getShareCount() {
+        return shareCount;
+    }
+
+    public void setShareCount(int shareCount) {
+        this.shareCount = shareCount;
+    }
 
     public String getCreatedAt() {
         return createdAt;

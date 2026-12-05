@@ -483,6 +483,7 @@ public class PostServiceImpl implements PostService {
 
 
         List<PostResponse> dtos = postMapper.converttoDto(items);
+        populateShareCounts(items, dtos);
         response.setError(false);
         response.setItems(dtos);
         response.setViewMore(false);
@@ -677,6 +678,7 @@ public class PostServiceImpl implements PostService {
                 : rawPosts.stream().limit(limit).collect(Collectors.toList());
 
         List<PostResponse> feedDtos = postMapper.converttoDto(items);
+        populateShareCounts(items, feedDtos);
         List<PostResponse> finalFeed = applyActiveBoosts(feedDtos);
 
         response.setError(false);
@@ -882,6 +884,7 @@ public class PostServiceImpl implements PostService {
         incrementViews(Collections.singletonList(item.getId()));
 
         List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(item));
+        populateShareCounts(Collections.singletonList(item), converted);
         if (converted.isEmpty()) {
             throw new RuntimeException("Item not found: " + itemId);
         }
@@ -892,5 +895,15 @@ public class PostServiceImpl implements PostService {
     @Override
     public Post updateItem(Post item) {
         return postRepository.save(item);
+    }
+
+    private void populateShareCounts(List<Post> posts, List<PostResponse> dtos) {
+        for (int i = 0; i < posts.size() && i < dtos.size(); i++) {
+            Post p = posts.get(i);
+            PostResponse dto = dtos.get(i);
+            int dbCount = p.getRePostsCount();
+            int memCount = com.example.streamusserver.controller.ChatController.POST_SHARE_COUNTS.getOrDefault(p.getId(), 0);
+            dto.setShareCount(Math.max(dbCount, memCount)); // или dto.setRePostsCount(...) — в зависимости от поля в PostResponse
+        }
     }
 }

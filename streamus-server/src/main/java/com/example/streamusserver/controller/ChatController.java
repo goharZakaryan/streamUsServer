@@ -1,6 +1,7 @@
 package com.example.streamusserver.controller;
 
 import com.example.streamusserver.dto.ProfileDto;
+import com.example.streamusserver.post.postService.PostService;
 import com.example.streamusserver.service.ContentModerationService;
 import com.example.streamusserver.service.UserProfileService;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -31,6 +32,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RequestMapping("/api/v1")
 public class ChatController {
 
+    private final PostService postService;
+
     private static final Map<Long, String> USER_FCM_TOKENS = new ConcurrentHashMap<>();
 
     private final ContentModerationService contentModerationService;
@@ -41,6 +44,8 @@ public class ChatController {
 
     private static final Map<String, Integer> PAIR_TO_CHAT_ID = new ConcurrentHashMap<>();
     private static final Map<Integer, List<ChatMessagePayload>> CHAT_MESSAGES = new ConcurrentHashMap<>();
+
+    public static final Map<Long, Integer> POST_SHARE_COUNTS = new ConcurrentHashMap<>();
 
     @Value("${app.upload.dir:uploads}")
     private String uploadDir;
@@ -209,13 +214,23 @@ public class ChatController {
                     msgObj.replyToUserName = (target.fromUserFullname != null && !target.fromUserFullname.isEmpty())
                             ? target.fromUserFullname : "Пользователь #" + target.fromUserId;
                     msgObj.replyToText = (target.message != null && !target.message.isEmpty())
-                            ? target.message : (target.stickerId != 0 ? "Стикер" : "Фотография");
+                            ? target.message
+                            : (target.videoUrl != null && !target.videoUrl.isEmpty() ? "Видео" : (target.stickerId != 0 ? "Стикер" : "Фотография"));
                     break;
                 }
             }
         }
 
         CHAT_MESSAGES.computeIfAbsent(resolvedChatId, k -> new CopyOnWriteArrayList<>()).add(msgObj);
+
+        if (messageText != null && messageText.contains("#post_")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("#post_(\\d+)").matcher(messageText);
+            if (m.find()) {
+                long sharedPostId = Long.parseLong(m.group(1));
+                POST_SHARE_COUNTS.merge(sharedPostId, 1, Integer::sum);
+                postService.updateRepost(sharedPostId, String.valueOf(accountId));
+            }
+        }
 
         if (peerId != null && !peerId.equals(accountId)) {
             sendFcmPush(peerId, resolvedChatId, newMsgId, accountId, msgObj);
@@ -643,9 +658,12 @@ public class ChatController {
             }
             String senderName = (latestUnread.fromUserFullname != null && !latestUnread.fromUserFullname.isEmpty())
                     ? latestUnread.fromUserFullname : "Новое сообщение";
+          /*  String text = (latestUnread.message != null && !latestUnread.message.isEmpty())
+                    ? latestUnread.message
+                    : (latestUnread.stickerId != 0 ? "Стикер" : "Фотография"); */
             String text = (latestUnread.message != null && !latestUnread.message.isEmpty())
                     ? latestUnread.message
-                    : (latestUnread.stickerId != 0 ? "Стикер" : "Фотография");
+                    : (latestUnread.videoUrl != null && !latestUnread.videoUrl.isEmpty() ? "Видео" : (latestUnread.stickerId != 0 ? "Стикер" : "Фотография"));
 
             response.put("lastMsgId", latestUnread.id);
             response.put("chatId", latestChatId);
@@ -781,6 +799,8 @@ public class ChatController {
         String messageText;
         if (msgObj.message != null && !msgObj.message.isEmpty()) {
             messageText = msgObj.message;
+        } else if (msgObj.videoUrl != null && !msgObj.videoUrl.isEmpty()) {
+            messageText = "Видео";
         } else if (msgObj.stickerId != 0) {
             messageText = "Стикер";
         } else {
