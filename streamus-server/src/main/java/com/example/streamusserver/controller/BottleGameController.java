@@ -1,4 +1,3 @@
-
 package com.example.streamusserver.controller;
 
 import com.example.streamusserver.model.UserProfile;
@@ -17,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -28,89 +28,127 @@ import java.util.concurrent.atomic.AtomicLong;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/games/bottle")
+@SuppressWarnings({"unchecked", "rawtypes"})
 public class BottleGameController {
 
     private static final int MAX_SEATS = 8;
     private static final int SPIN_COST = 1;
-    private static final long SEAT_TIMEOUT_MS = 12_000L;
+    private static final int KISS_COST = 1;
+    private static final long SEAT_TIMEOUT_MS = 40_000L;
     private static final long SPIN_DURATION_MS = 3200L;
     private static final long KISS_WINDOW_MS = 10_000L;
 
     private final UserProfileRepository userProfileRepository;
     private final JwtUtil jwtUtil;
 
-    // Потокобезопасное хранилище мест стола (0..7)
-    private final Map<Integer, Map<String, Object>> seats = new ConcurrentHashMap<>();
-    // Ответы на поцелуй: "fromId_toId" -> true/false
-    private final Map<String, Boolean> kissChoices = new ConcurrentHashMap<>();
-    // Взаимные поцелуи: "minId_maxId"
-    private final Set<String> mutualKisses = ConcurrentHashMap.newKeySet();
-    // История последних действий за столом (поцелуи и отказы)
-    private final Deque<Map<String, Object>> recentActions = new ConcurrentLinkedDeque<>();
+    private final Map tables = new ConcurrentHashMap();
+    private final Map playerToTable = new ConcurrentHashMap();
+    private final Set mutualKisses = ConcurrentHashMap.newKeySet();
 
+    private final AtomicLong tableIdGenerator = new AtomicLong(1);
     private final AtomicLong roundIdGenerator = new AtomicLong(1);
     private final AtomicLong actionIdGenerator = new AtomicLong(1);
     private final Random random = new Random();
 
-    private volatile int currentSpinnerSeatIndex = 0;
-    private volatile Map<String, Object> activeRound = null;
+    private static class GameTable {
+        final long tableId;
+        final Map seats = new ConcurrentHashMap();
+        final Map kissChoices = new ConcurrentHashMap();
+        final Deque recentActions = new ConcurrentLinkedDeque();
+        volatile int currentSpinnerSeatIndex = 0;
+        volatile Map activeRound = null;
+
+        GameTable(long tableId) {
+            this.tableId = tableId;
+        }
+    }
 
     private String pairKey(long id1, long id2) {
         return Math.min(id1, id2) + "_" + Math.max(id1, id2);
     }
 
-    private void evictInactivePlayers(Long activeAccountId) {
+    private Map errorResponse(String message) {
+        Map res = new HashMap();
+        res.put("error", true);
+        res.put("message", message);
+        return res;
+    }
+
+    private void evictInactivePlayers(GameTable table, Long activeAccountId) {
         long now = System.currentTimeMillis();
-        seats.entrySet().removeIf(entry -> {
-            Map<String, Object> seat = entry.getValue();
-            if (activeAccountId != null && activeAccountId.equals(seat.get("accountId"))) {
+        Iterator it = table.seats.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry entry = (Map.Entry) it.next();
+            Map seat = (Map) entry.getValue();
+            Object accObj = seat.get("accountId");
+            Long seatAccId = (accObj instanceof Number) ? ((Number) accObj).longValue() : -1L;
+
+            if (activeAccountId != null && activeAccountId.equals(seatAccId)) {
                 seat.put("lastSeenMs", now);
-                return false;
+                continue;
             }
             Object lastSeenObj = seat.get("lastSeenMs");
             long lastSeen = (lastSeenObj instanceof Number) ? ((Number) lastSeenObj).longValue() : 0L;
-            return (now - lastSeen) > SEAT_TIMEOUT_MS;
-        });
-
-        if (seats.isEmpty()) {
-            recentActions.clear();
+            if ((now - lastSeen) > SEAT_TIMEOUT_MS) {
+                playerToTable.remove(seatAccId, table.tableId);
+                it.remove();
+            }
         }
 
-        ensureValidSpinnerSeat();
-    }
-
-    private void ensureValidSpinnerSeat() {
-        if (seats.isEmpty()) {
-            currentSpinnerSeatIndex = 0;
+        if (table.seats.isEmpty()) {
+            table.recentActions.clear();
+            table.activeRound = null;
+            table.currentSpinnerSeatIndex = 0;
+            tables.remove(table.tableId);
             return;
         }
-        if (!seats.containsKey(currentSpinnerSeatIndex)) {
-            advanceSpinnerSeatClockwise();
+
+        ensureValidSpinnerSeat(table);
+    }
+
+    private void ensureValidSpinnerSeat(GameTable table) {
+        if (table.seats.isEmpty()) {
+            table.currentSpinnerSeatIndex = 0;
+            return;
+        }
+        if (!table.seats.containsKey(table.currentSpinnerSeatIndex)) {
+            advanceSpinnerSeatClockwise(table);
         }
     }
 
-    private void advanceSpinnerSeatClockwise() {
-        if (seats.isEmpty()) {
-            currentSpinnerSeatIndex = 0;
+    private void advanceSpinnerSeatClockwise(GameTable table) {
+        if (table.seats.isEmpty()) {
+            table.currentSpinnerSeatIndex = 0;
             return;
         }
         for (int step = 1; step <= MAX_SEATS; step++) {
-            int candidate = (currentSpinnerSeatIndex + step) % MAX_SEATS;
-            if (seats.containsKey(candidate)) {
-                currentSpinnerSeatIndex = candidate;
+            int candidate = (table.currentSpinnerSeatIndex + step) % MAX_SEATS;
+            if (table.seats.containsKey(candidate)) {
+                table.currentSpinnerSeatIndex = candidate;
                 return;
             }
         }
     }
 
+    private GameTable findTableForPlayer(Long accountId) {
+        if (accountId == null) return null;
+        Long tableId = (Long) playerToTable.get(accountId);
+        if (tableId == null) return null;
+        GameTable table = (GameTable) tables.get(tableId);
+        if (table == null) {
+            playerToTable.remove(accountId);
+        }
+        return table;
+    }
+
     @PostMapping("/join")
-    public ResponseEntity<Map<String, Object>> joinTable(
+    public synchronized ResponseEntity joinTable(
             @RequestParam("accountId") Long accountId,
             @RequestParam("accessToken") String accessToken) {
 
         if (accessToken == null || !jwtUtil.isTokenValid(accessToken)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("error", true, "message", "Invalid token"));
+                    .body(errorResponse("Invalid token"));
         }
 
         UserProfile user = userProfileRepository.findById(accountId)
@@ -119,223 +157,422 @@ public class BottleGameController {
         String tokenUsername = jwtUtil.extractUsername(accessToken);
         if (!user.getUsername().equals(tokenUsername)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                    .body(Map.of("error", true, "message", "Access denied"));
+                    .body(errorResponse("Access denied"));
         }
 
-        evictInactivePlayers(accountId);
+        List tableSnapshot = new ArrayList(tables.values());
+        for (int i = 0; i < tableSnapshot.size(); i++) {
+            evictInactivePlayers((GameTable) tableSnapshot.get(i), accountId);
+        }
+
+        GameTable targetTable = findTableForPlayer(accountId);
+
+        if (targetTable == null) {
+            long minId = Long.MAX_VALUE;
+            for (Object obj : tables.values()) {
+                GameTable t = (GameTable) obj;
+                if (t.seats.size() < MAX_SEATS && t.tableId < minId) {
+                    minId = t.tableId;
+                    targetTable = t;
+                }
+            }
+        }
+
+        if (targetTable == null) {
+            long newTableId = tableIdGenerator.getAndIncrement();
+            targetTable = new GameTable(newTableId);
+            tables.put(newTableId, targetTable);
+        }
 
         int mySeat = -1;
+        int preservedBalance = 10;
         for (int i = 0; i < MAX_SEATS; i++) {
-            Map<String, Object> seat = seats.get(i);
+            Map seat = (Map) targetTable.seats.get(i);
             if (seat != null && accountId.equals(seat.get("accountId"))) {
                 mySeat = i;
+                Object balObj = seat.get("balance");
+                if (balObj instanceof Number) {
+                    preservedBalance = ((Number) balObj).intValue();
+                }
                 break;
             }
             if (seat == null && mySeat == -1) {
                 mySeat = i;
             }
         }
-        if (mySeat == -1) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Стол заполнен"));
-        }
 
-        Map<String, Object> playerData = new HashMap<>();
+        Map playerData = new HashMap();
         playerData.put("seatIndex", mySeat);
         playerData.put("accountId", user.getId());
         playerData.put("username", user.getUsername());
         playerData.put("photoUrl", user.getPhotoUrl() != null ? user.getPhotoUrl() : "");
-        playerData.put("balance", 10);
+        playerData.put("balance", preservedBalance);
         playerData.put("lastSeenMs", System.currentTimeMillis());
-        seats.put(mySeat, playerData);
 
-        ensureValidSpinnerSeat();
+        targetTable.seats.put(mySeat, playerData);
+        playerToTable.put(accountId, targetTable.tableId);
 
-        return ResponseEntity.ok(Map.of(
-                "error", false,
-                "mySeatIndex", mySeat,
-                "currentSpinnerSeatIndex", currentSpinnerSeatIndex,
-                "myProfile", playerData,
-                "seats", new ArrayList<>(seats.values())
-        ));
+        ensureValidSpinnerSeat(targetTable);
+
+        Map response = new HashMap();
+        response.put("error", false);
+        response.put("tableId", targetTable.tableId);
+        response.put("mySeatIndex", mySeat);
+        response.put("currentSpinnerSeatIndex", targetTable.currentSpinnerSeatIndex);
+        response.put("myProfile", playerData);
+        response.put("seats", new ArrayList(targetTable.seats.values()));
+        return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/spin")
-    public synchronized ResponseEntity<Map<String, Object>> spinBottle(
-            @RequestParam("accountId") Long accountId) {
+    @PostMapping("/switch-table")
+    public synchronized ResponseEntity switchTable(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken) {
 
-        evictInactivePlayers(accountId);
-
-        if (seats.size() < 2) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Дождитесь хотя бы ещё одного игрока за столом"));
+        if (accessToken == null || !jwtUtil.isTokenValid(accessToken)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(errorResponse("Invalid token"));
         }
 
-        long now = System.currentTimeMillis();
-        Map<String, Object> currentRound = activeRound;
-        if (currentRound != null && now < ((Number) currentRound.get("spinEndsAtMs")).longValue()) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Бутылка уже крутится"));
+        UserProfile user = userProfileRepository.findById(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        String tokenUsername = jwtUtil.extractUsername(accessToken);
+        if (!user.getUsername().equals(tokenUsername)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(errorResponse("Access denied"));
         }
 
-        Map<String, Object> spinnerSeat = seats.get(currentSpinnerSeatIndex);
-        if (spinnerSeat == null || !accountId.equals(spinnerSeat.get("accountId"))) {
-            String expectedUsername = spinnerSeat != null
-                    ? String.valueOf(spinnerSeat.get("username"))
-                    : "";
-            return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(Map.of("error", true, "message", "Сейчас ход игрока " + expectedUsername));
+        List tableSnapshot = new ArrayList(tables.values());
+        for (int i = 0; i < tableSnapshot.size(); i++) {
+            evictInactivePlayers((GameTable) tableSnapshot.get(i), accountId);
         }
 
-        int spinnerBalance = ((Number) spinnerSeat.get("balance")).intValue();
-        if (spinnerBalance < SPIN_COST) {
-            advanceSpinnerSeatClockwise();
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Недостаточно очков для прокрутки"));
-        }
+        GameTable oldTable = findTableForPlayer(accountId);
+        long oldTableId = (oldTable != null) ? oldTable.tableId : -1L;
 
-        long spinnerAccountId = ((Number) spinnerSeat.get("accountId")).longValue();
-
-        // Исключаем и место крутящего, и его accountId
-        List<Integer> targetCandidates = new ArrayList<>();
-        for (Map.Entry<Integer, Map<String, Object>> entry : seats.entrySet()) {
-            int seatIdx = entry.getKey();
-            long candidateAccountId = ((Number) entry.getValue().get("accountId")).longValue();
-            if (seatIdx != currentSpinnerSeatIndex && candidateAccountId != spinnerAccountId) {
-                targetCandidates.add(seatIdx);
-            }
-        }
-
-        if (targetCandidates.isEmpty()) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Дождитесь ещё одного игрока за столом"));
-        }
-
-        spinnerSeat.put("balance", spinnerBalance - SPIN_COST);
-
-        int targetSeatIndex = targetCandidates.get(random.nextInt(targetCandidates.size()));
-        Map<String, Object> targetSeat = seats.get(targetSeatIndex);
-
-        long targetAccountId = ((Number) targetSeat.get("accountId")).longValue();
-        String spinnerUsername = String.valueOf(spinnerSeat.get("username"));
-        String targetUsername = String.valueOf(targetSeat.get("username"));
-
-        kissChoices.remove(spinnerAccountId + "_" + targetAccountId);
-        kissChoices.remove(targetAccountId + "_" + spinnerAccountId);
-
-        int extraSpins = 4 + random.nextInt(4);
-
-        Map<String, Object> round = new HashMap<>();
-        round.put("roundId", roundIdGenerator.getAndIncrement());
-        round.put("spinnerSeatIndex", currentSpinnerSeatIndex);
-        round.put("targetSeatIndex", targetSeatIndex);
-        round.put("spinnerAccountId", spinnerAccountId);
-        round.put("targetAccountId", targetAccountId);
-        round.put("spinnerUsername", spinnerUsername);
-        round.put("targetUsername", targetUsername);
-        round.put("extraSpins", extraSpins);
-        round.put("spinDurationMs", SPIN_DURATION_MS);
-        round.put("kissDurationMs", KISS_WINDOW_MS);
-        round.put("spinStartedAtMs", now);
-        round.put("spinEndsAtMs", now + SPIN_DURATION_MS);
-        round.put("expiresAtMs", now + SPIN_DURATION_MS + KISS_WINDOW_MS);
-        activeRound = round;
-
-        // Передаём право следующей прокрутки по часовой стрелке
-        advanceSpinnerSeatClockwise();
-
-        return ResponseEntity.ok(Map.of(
-                "error", false,
-                "round", round,
-                "currentSpinnerSeatIndex", currentSpinnerSeatIndex,
-                "seats", new ArrayList<>(seats.values())
-        ));
-    }
-
-    @PostMapping("/kiss-response")
-    public ResponseEntity<Map<String, Object>> respondToKiss(
-            @RequestParam("fromAccountId") Long fromAccountId,
-            @RequestParam("toAccountId") Long toAccountId,
-            @RequestParam("accept") boolean accept) {
-
-        if (fromAccountId.equals(toAccountId)) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", true, "message", "Нельзя отправить поцелуй самому себе"));
-        }
-
-        if (!accept) {
-            kissChoices.remove(fromAccountId + "_" + toAccountId);
-            recordTableAction(fromAccountId, toAccountId, false);
-            return ResponseEntity.ok(Map.of(
-                    "error", false,
-                    "mutual", false
-            ));
-        }
-
-        kissChoices.put(fromAccountId + "_" + toAccountId, true);
-        recordTableAction(fromAccountId, toAccountId, true);
-
-        boolean reverseAccepted = Boolean.TRUE.equals(kissChoices.get(toAccountId + "_" + fromAccountId));
-        if (reverseAccepted) {
-            mutualKisses.add(pairKey(fromAccountId, toAccountId));
-        }
-
-        return ResponseEntity.ok(Map.of(
-                "error", false,
-                "mutual", reverseAccepted
-        ));
-    }
-
-    @GetMapping("/state")
-    public ResponseEntity<Map<String, Object>> getTableState(
-            @RequestParam(value = "accountId", required = false) Long accountId) {
-        evictInactivePlayers(accountId);
-
-        List<Long> mutualIds = new ArrayList<>();
-        if (accountId != null) {
-            for (Map<String, Object> seat : seats.values()) {
-                Object otherObj = seat.get("accountId");
-                if (otherObj instanceof Number) {
-                    long otherId = ((Number) otherObj).longValue();
-                    if (otherId != accountId && mutualKisses.contains(pairKey(accountId, otherId))) {
-                        mutualIds.add(otherId);
+        int currentBalance = 10;
+        if (oldTable != null) {
+            for (Object obj : oldTable.seats.values()) {
+                Map seat = (Map) obj;
+                if (accountId.equals(seat.get("accountId"))) {
+                    Object balObj = seat.get("balance");
+                    if (balObj instanceof Number) {
+                        currentBalance = ((Number) balObj).intValue();
                     }
+                    break;
                 }
             }
         }
 
-        Map<String, Object> response = new HashMap<>();
-        response.put("error", false);
-        response.put("seats", new ArrayList<>(seats.values()));
-        response.put("currentSpinnerSeatIndex", currentSpinnerSeatIndex);
-        response.put("mutualAccountIds", mutualIds);
-        response.put("recentActions", new ArrayList<>(recentActions));
-
-        Map<String, Object> round = activeRound;
-        if (round != null && System.currentTimeMillis() < ((Number) round.get("expiresAtMs")).longValue()) {
-            response.put("activeRound", round);
+        playerToTable.remove(accountId);
+        if (oldTable != null) {
+            Iterator it = oldTable.seats.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry e = (Map.Entry) it.next();
+                Map seat = (Map) e.getValue();
+                if (accountId.equals(seat.get("accountId"))) {
+                    it.remove();
+                }
+            }
+            if (oldTable.seats.isEmpty()) {
+                oldTable.recentActions.clear();
+                tables.remove(oldTable.tableId);
+            } else {
+                ensureValidSpinnerSeat(oldTable);
+            }
         }
 
+        GameTable targetTable = null;
+        long minId = Long.MAX_VALUE;
+        for (Object obj : tables.values()) {
+            GameTable t = (GameTable) obj;
+            if (t.tableId != oldTableId && t.seats.size() < MAX_SEATS && t.tableId < minId) {
+                minId = t.tableId;
+                targetTable = t;
+            }
+        }
+
+        if (targetTable == null) {
+            long newTableId = tableIdGenerator.getAndIncrement();
+            targetTable = new GameTable(newTableId);
+            tables.put(newTableId, targetTable);
+        }
+
+        int mySeat = 0;
+        for (int i = 0; i < MAX_SEATS; i++) {
+            if (!targetTable.seats.containsKey(i)) {
+                mySeat = i;
+                break;
+            }
+        }
+
+        Map playerData = new HashMap();
+        playerData.put("seatIndex", mySeat);
+        playerData.put("accountId", user.getId());
+        playerData.put("username", user.getUsername());
+        playerData.put("photoUrl", user.getPhotoUrl() != null ? user.getPhotoUrl() : "");
+        playerData.put("balance", currentBalance);
+        playerData.put("lastSeenMs", System.currentTimeMillis());
+
+        targetTable.seats.put(mySeat, playerData);
+        playerToTable.put(accountId, targetTable.tableId);
+        ensureValidSpinnerSeat(targetTable);
+
+        Map response = new HashMap();
+        response.put("error", false);
+        response.put("tableId", targetTable.tableId);
+        response.put("mySeatIndex", mySeat);
+        response.put("currentSpinnerSeatIndex", targetTable.currentSpinnerSeatIndex);
+        response.put("myProfile", playerData);
+        response.put("seats", new ArrayList(targetTable.seats.values()));
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/leave")
-    public ResponseEntity<Map<String, Object>> leaveTable(@RequestParam("accountId") Long accountId) {
-        seats.entrySet().removeIf(e -> accountId.equals(e.getValue().get("accountId")));
-        if (seats.isEmpty()) {
-            recentActions.clear();
+    @PostMapping("/spin")
+    public ResponseEntity spinBottle(@RequestParam("accountId") Long accountId) {
+        GameTable table = findTableForPlayer(accountId);
+        if (table == null) {
+            return ResponseEntity.badRequest().body(errorResponse("Вы не за столом"));
         }
-        ensureValidSpinnerSeat();
-        return ResponseEntity.ok(Map.of("error", false));
+
+        synchronized (table) {
+            evictInactivePlayers(table, accountId);
+
+            if (table.seats.size() < 2) {
+                return ResponseEntity.badRequest()
+                        .body(errorResponse("Дождитесь хотя бы ещё одного игрока за столом"));
+            }
+
+            long now = System.currentTimeMillis();
+            Map currentRound = table.activeRound;
+            if (currentRound != null && now < ((Number) currentRound.get("spinEndsAtMs")).longValue()) {
+                return ResponseEntity.badRequest().body(errorResponse("Бутылка уже крутится"));
+            }
+
+            Map spinnerSeat = (Map) table.seats.get(table.currentSpinnerSeatIndex);
+            if (spinnerSeat == null || !accountId.equals(spinnerSeat.get("accountId"))) {
+                String expectedUsername = spinnerSeat != null
+                        ? String.valueOf(spinnerSeat.get("username"))
+                        : "";
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(errorResponse("Сейчас ход игрока " + expectedUsername));
+            }
+
+            int spinnerBalance = ((Number) spinnerSeat.get("balance")).intValue();
+            if (spinnerBalance < SPIN_COST) {
+                advanceSpinnerSeatClockwise(table);
+                return ResponseEntity.badRequest()
+                        .body(errorResponse("Недостаточно очков для прокрутки"));
+            }
+
+            long spinnerAccountId = ((Number) spinnerSeat.get("accountId")).longValue();
+
+            List targetCandidates = new ArrayList();
+            for (Object obj : table.seats.entrySet()) {
+                Map.Entry entry = (Map.Entry) obj;
+                int seatIdx = ((Integer) entry.getKey()).intValue();
+                Map seatVal = (Map) entry.getValue();
+                long candidateAccountId = ((Number) seatVal.get("accountId")).longValue();
+                if (seatIdx != table.currentSpinnerSeatIndex && candidateAccountId != spinnerAccountId) {
+                    targetCandidates.add(seatIdx);
+                }
+            }
+
+            if (targetCandidates.isEmpty()) {
+                return ResponseEntity.badRequest()
+                        .body(errorResponse("Дождитесь ещё одного игрока за столом"));
+            }
+
+            spinnerSeat.put("balance", spinnerBalance - SPIN_COST);
+
+            int targetSeatIndex = ((Integer) targetCandidates.get(random.nextInt(targetCandidates.size()))).intValue();
+            Map targetSeat = (Map) table.seats.get(targetSeatIndex);
+
+            long targetAccountId = ((Number) targetSeat.get("accountId")).longValue();
+            String spinnerUsername = String.valueOf(spinnerSeat.get("username"));
+            String targetUsername = String.valueOf(targetSeat.get("username"));
+
+            table.kissChoices.remove(spinnerAccountId + "_" + targetAccountId);
+            table.kissChoices.remove(targetAccountId + "_" + spinnerAccountId);
+
+            int extraSpins = 4 + random.nextInt(4);
+
+            Map round = new HashMap();
+            round.put("roundId", roundIdGenerator.getAndIncrement());
+            round.put("spinnerSeatIndex", table.currentSpinnerSeatIndex);
+            round.put("targetSeatIndex", targetSeatIndex);
+            round.put("spinnerAccountId", spinnerAccountId);
+            round.put("targetAccountId", targetAccountId);
+            round.put("spinnerUsername", spinnerUsername);
+            round.put("targetUsername", targetUsername);
+            round.put("extraSpins", extraSpins);
+            round.put("spinDurationMs", SPIN_DURATION_MS);
+            round.put("kissDurationMs", KISS_WINDOW_MS);
+            round.put("spinStartedAtMs", now);
+            round.put("spinEndsAtMs", now + SPIN_DURATION_MS);
+            round.put("expiresAtMs", now + SPIN_DURATION_MS + KISS_WINDOW_MS);
+            table.activeRound = round;
+
+            advanceSpinnerSeatClockwise(table);
+
+            Map response = new HashMap();
+            response.put("error", false);
+            response.put("tableId", table.tableId);
+            response.put("round", round);
+            response.put("currentSpinnerSeatIndex", table.currentSpinnerSeatIndex);
+            response.put("seats", new ArrayList(table.seats.values()));
+            return ResponseEntity.ok(response);
+        }
     }
 
-    private void recordTableAction(long fromAccountId, long toAccountId, boolean accept) {
+    @PostMapping("/kiss-response")
+    public ResponseEntity respondToKiss(
+            @RequestParam("fromAccountId") Long fromAccountId,
+            @RequestParam("toAccountId") Long toAccountId,
+            @RequestParam("accept") boolean accept,
+            @RequestParam(value = "paid", defaultValue = "false") boolean paid) {
+
+        if (fromAccountId.equals(toAccountId)) {
+            return ResponseEntity.badRequest()
+                    .body(errorResponse("Нельзя отправить поцелуй самому себе"));
+        }
+
+        GameTable table = findTableForPlayer(fromAccountId);
+        if (table == null) {
+            return ResponseEntity.badRequest().body(errorResponse("Стол не найден"));
+        }
+
+        synchronized (table) {
+            Map response = new HashMap();
+            response.put("error", false);
+
+            if (!accept) {
+                table.kissChoices.remove(fromAccountId + "_" + toAccountId);
+                recordTableAction(table, fromAccountId, toAccountId, false);
+                response.put("mutual", false);
+                return ResponseEntity.ok(response);
+            }
+
+            if (paid) {
+                Map senderSeat = null;
+                Map receiverSeat = null;
+                for (Object obj : table.seats.values()) {
+                    Map seat = (Map) obj;
+                    Object idObj = seat.get("accountId");
+                    if (idObj instanceof Number) {
+                        long id = ((Number) idObj).longValue();
+                        if (id == fromAccountId) senderSeat = seat;
+                        if (id == toAccountId) receiverSeat = seat;
+                    }
+                }
+                if (senderSeat != null) {
+                    int bal = ((Number) senderSeat.get("balance")).intValue();
+                    if (bal < KISS_COST) {
+                        return ResponseEntity.badRequest().body(errorResponse("Недостаточно очков"));
+                    }
+                    senderSeat.put("balance", bal - KISS_COST);
+                    if (receiverSeat != null) {
+                        int recBal = ((Number) receiverSeat.get("balance")).intValue();
+                        receiverSeat.put("balance", recBal + KISS_COST);
+                    }
+                }
+            }
+
+            table.kissChoices.put(fromAccountId + "_" + toAccountId, true);
+            recordTableAction(table, fromAccountId, toAccountId, true);
+
+            boolean reverseAccepted = Boolean.TRUE.equals(table.kissChoices.get(toAccountId + "_" + fromAccountId));
+            if (reverseAccepted) {
+                mutualKisses.add(pairKey(fromAccountId, toAccountId));
+            }
+
+            response.put("mutual", reverseAccepted);
+            return ResponseEntity.ok(response);
+        }
+    }
+
+    @GetMapping("/state")
+    public ResponseEntity getTableState(
+            @RequestParam(value = "accountId", required = false) Long accountId) {
+
+        GameTable table = findTableForPlayer(accountId);
+        if (table == null) {
+            Map res = errorResponse("Игрок не привязан к столу");
+            res.put("needRejoin", true);
+            return ResponseEntity.ok(res);
+        }
+
+        synchronized (table) {
+            evictInactivePlayers(table, accountId);
+
+            List mutualIds = new ArrayList();
+            if (accountId != null) {
+                for (Object obj : table.seats.values()) {
+                    Map seat = (Map) obj;
+                    Object otherObj = seat.get("accountId");
+                    if (otherObj instanceof Number) {
+                        long otherId = ((Number) otherObj).longValue();
+                        if (otherId != accountId && mutualKisses.contains(pairKey(accountId, otherId))) {
+                            mutualIds.add(otherId);
+                        }
+                    }
+                }
+            }
+
+            Map response = new HashMap();
+            response.put("error", false);
+            response.put("tableId", table.tableId);
+            response.put("seats", new ArrayList(table.seats.values()));
+            response.put("currentSpinnerSeatIndex", table.currentSpinnerSeatIndex);
+            response.put("mutualAccountIds", mutualIds);
+            response.put("recentActions", new ArrayList(table.recentActions));
+
+            Map round = table.activeRound;
+            if (round != null && System.currentTimeMillis() < ((Number) round.get("expiresAtMs")).longValue()) {
+                response.put("activeRound", round);
+            }
+
+            return ResponseEntity.ok(response);
+        }
+    }
+
+    @PostMapping("/leave")
+    public ResponseEntity leaveTable(@RequestParam("accountId") Long accountId) {
+        GameTable table = findTableForPlayer(accountId);
+        playerToTable.remove(accountId);
+
+        if (table != null) {
+            synchronized (table) {
+                Iterator it = table.seats.entrySet().iterator();
+                while (it.hasNext()) {
+                    Map.Entry e = (Map.Entry) it.next();
+                    Map seat = (Map) e.getValue();
+                    if (accountId.equals(seat.get("accountId"))) {
+                        it.remove();
+                    }
+                }
+                if (table.seats.isEmpty()) {
+                    table.recentActions.clear();
+                    tables.remove(table.tableId);
+                } else {
+                    ensureValidSpinnerSeat(table);
+                }
+            }
+        }
+        Map response = new HashMap();
+        response.put("error", false);
+        return ResponseEntity.ok(response);
+    }
+
+    private void recordTableAction(GameTable table, long fromAccountId, long toAccountId, boolean accept) {
         String fromUsername = "Игрок";
         String fromPhotoUrl = "";
         String toUsername = "Игрок";
         String toPhotoUrl = "";
 
-        for (Map<String, Object> seat : seats.values()) {
+        for (Object obj : table.seats.values()) {
+            Map seat = (Map) obj;
             Object idObj = seat.get("accountId");
             if (idObj instanceof Number) {
                 long id = ((Number) idObj).longValue();
@@ -349,7 +586,7 @@ public class BottleGameController {
             }
         }
 
-        Map<String, Object> action = new HashMap<>();
+        Map action = new HashMap();
         action.put("id", actionIdGenerator.getAndIncrement());
         action.put("fromAccountId", fromAccountId);
         action.put("toAccountId", toAccountId);
@@ -360,10 +597,9 @@ public class BottleGameController {
         action.put("accept", accept);
         action.put("createdAtMs", System.currentTimeMillis());
 
-        recentActions.addFirst(action);
-        while (recentActions.size() > 10) {
-            recentActions.removeLast();
+        table.recentActions.addFirst(action);
+        while (table.recentActions.size() > 10) {
+            table.recentActions.removeLast();
         }
     }
 }
-
