@@ -155,7 +155,8 @@ public class ChatController {
             @RequestParam(value = "replyToMsgId", defaultValue = "0") Integer replyToMsgId,
             @RequestParam(value = "audioUrl", defaultValue = "") String audioUrl,
             @RequestParam(value = "audioDuration", defaultValue = "0") Integer audioDuration,
-            @RequestParam(value = "isForwarded", defaultValue = "0") Integer isForwarded
+            @RequestParam(value = "isForwarded", defaultValue = "0") Integer isForwarded,
+            @RequestParam(value = "videoUrl", defaultValue = "") String videoUrl
     ) {
         Long peerId = resolvePeerId(accountId, profileId, chatFromUserId, chatToUserId);
 
@@ -188,6 +189,7 @@ public class ChatController {
 
         msgObj.message = messageText;
         msgObj.imgUrl = stickerId != 0 ? stickerImgUrl : messageImg;
+        msgObj.videoUrl = videoUrl;
         msgObj.stickerId = stickerId;
         msgObj.stickerImgUrl = stickerImgUrl;
         msgObj.seenAt = 0;
@@ -338,6 +340,39 @@ public class ChatController {
         }
     }
 
+    @PostMapping("/msg/uploadVideo")
+    public ResponseEntity<Object> uploadMessageVideo(
+            @RequestParam("uploaded_file") MultipartFile file,
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken
+    ) {
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.ok(Map.of("error", true, "error_code", 400));
+        }
+
+        try {
+            Path dirPath = Paths.get(uploadDir, "video");
+            Files.createDirectories(dirPath);
+
+            String originalName = Objects.requireNonNullElse(file.getOriginalFilename(), "video.mp4");
+            String ext = originalName.contains(".") ? originalName.substring(originalName.lastIndexOf(".")) : ".mp4";
+            String fileName = UUID.randomUUID() + ext;
+            Path filePath = dirPath.resolve(fileName);
+            Files.write(filePath, file.getBytes());
+
+            String videoUrl = "https://cabana-contents-creme.ngrok-free.dev/uploads/video/" + fileName;
+
+            return ResponseEntity.ok(Map.of(
+                    "error", false,
+                    "error_code", 0,
+                    "videoUrl", videoUrl
+            ));
+        } catch (IOException e) {
+            log.error("Ошибка загрузки видео в чат", e);
+            return ResponseEntity.ok(Map.of("error", true, "error_code", 500));
+        }
+    }
+
     @PostMapping("/chat/update")
     public ResponseEntity<Object> updateChat(
             @RequestParam("accountId") Long accountId,
@@ -475,6 +510,8 @@ public class ChatController {
                 }
             }
 
+
+
             String peerUsername = "";
             String peerFullname = "Пользователь #" + peerId;
             String peerPhotoUrl = "";
@@ -511,8 +548,12 @@ public class ChatController {
             }
 
             String previewText = lastMsg.message;
-            if ((previewText == null || previewText.isEmpty()) && lastMsg.imgUrl != null && !lastMsg.imgUrl.isEmpty()) {
-                previewText = (lastMsg.stickerId != 0) ? "Стикер" : "Фотография";
+            if (previewText == null || previewText.isEmpty()) {
+                if (lastMsg.videoUrl != null && !lastMsg.videoUrl.isEmpty()) {
+                    previewText = "Видео";
+                } else if (lastMsg.imgUrl != null && !lastMsg.imgUrl.isEmpty()) {
+                    previewText = (lastMsg.stickerId != 0) ? "Стикер" : "Фотография";
+                }
             }
 
             boolean isBlocked = ModerationController.isBlockedBetween(accountId, peerId);
@@ -789,6 +830,7 @@ public class ChatController {
         public String timeAgo;
         // Добавьте эти два поля:
         public String audioUrl = "";
+        public String videoUrl = "";
         public int audioDuration = 0;
 
         // Поля для удаления, ответа и пересылки
