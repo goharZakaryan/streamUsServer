@@ -215,6 +215,8 @@ public class PostServiceImpl implements PostService {
             throw new PostNotFoundException(request.getItemId());
         }
 
+        ensureBoostsLoaded();
+
         int level = request.getBoostLevel() >= 2 ? 2 : 1;
         int days = request.getDays() >= 7 ? 7 : 1;
 
@@ -781,6 +783,7 @@ public class PostServiceImpl implements PostService {
     }
 
     private List<PostResponse> applyActiveBoosts(List<PostResponse> feedDtos) {
+        if (feedDtos.isEmpty()) { return feedDtos; }
         ensureBoostsLoaded();
 
         LocalDateTime now = LocalDateTime.now();
@@ -801,6 +804,7 @@ public class PostServiceImpl implements PostService {
             if (info == null) continue;
 
             List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(bp));
+            populateShareCounts(Collections.singletonList(bp), converted);
             if (!converted.isEmpty()) {
                 if (info.boostLevel >= 2) {
                     proBoosts.add(converted.get(0));
@@ -816,11 +820,9 @@ public class PostServiceImpl implements PostService {
                 regularDtos.add(dto);
             }
         }
-        if (regularDtos.isEmpty()) {
-            regularDtos = feedDtos;
-        }
 
         List<PostResponse> finalFeed = new ArrayList<>();
+        Set<Long> insertedBoostIds = new HashSet<>();
         int proIndex = 0;
         int startIndex = 0;
         int sinceLastBoost = 0;
@@ -833,15 +835,32 @@ public class PostServiceImpl implements PostService {
             sinceLastBoost++;
 
             if (!proBoosts.isEmpty() && sinceLastBoost >= proInterval) {
-                finalFeed.add(proBoosts.get(proIndex % proBoosts.size()));
+                PostResponse boostDto = proBoosts.get(proIndex % proBoosts.size());
+                finalFeed.add(boostDto);
+                insertedBoostIds.add(boostDto.getId());
                 proIndex++;
                 sinceLastBoost = 0;
             } else if (!startBoosts.isEmpty() && sinceLastBoost >= startInterval) {
-                finalFeed.add(startBoosts.get(startIndex % startBoosts.size()));
+                PostResponse boostDto = startBoosts.get(startIndex % startBoosts.size());
+                finalFeed.add(boostDto);
+                insertedBoostIds.add(boostDto.getId());
                 startIndex++;
                 sinceLastBoost = 0;
             }
         }
+
+        // Если лента короткая (< 6 или < 8 постов), гарантируем показ всех активных бустов
+        for (PostResponse proDto : proBoosts) {
+            if (insertedBoostIds.add(proDto.getId())) {
+                finalFeed.add(proDto);
+            }
+        }
+        for (PostResponse startDto : startBoosts) {
+            if (insertedBoostIds.add(startDto.getId())) {
+                finalFeed.add(startDto);
+            }
+        }
+
         return finalFeed;
     }
 
