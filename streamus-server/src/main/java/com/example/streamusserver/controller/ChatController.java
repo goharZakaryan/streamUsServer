@@ -212,10 +212,10 @@ public class ChatController {
             for (ChatMessagePayload target : existingMsgs) {
                 if (target.id == msgObj.replyToMsgId) {
                     msgObj.replyToUserName = (target.fromUserFullname != null && !target.fromUserFullname.isEmpty())
-                            ? target.fromUserFullname : "Пользователь #" + target.fromUserId;
+                            ? target.fromUserFullname : "User #" + target.fromUserId;
                     msgObj.replyToText = (target.message != null && !target.message.isEmpty())
                             ? target.message
-                            : (target.videoUrl != null && !target.videoUrl.isEmpty() ? "Видео" : (target.stickerId != 0 ? "Стикер" : "Фотография"));
+                            : (target.videoUrl != null && !target.videoUrl.isEmpty() ? "Video" : (target.stickerId != 0 ? "Sticker" : "Picture"));
                     break;
                 }
             }
