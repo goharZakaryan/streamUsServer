@@ -886,15 +886,12 @@ public class PostServiceImpl implements PostService {
 
         incrementViews(Collections.singletonList(item.getId()));
 
-        PostResponse postResponse = PostMapper.mapToDto(item);
+        List<PostResponse> converted = postMapper.converttoDto(Collections.singletonList(item));
+        if (converted.isEmpty()) {
+            throw new RuntimeException("Item not found: " + itemId);
+        }
 
-        List<CommentResponseDto> comments =
-                commentService
-                        .getCommentsByPostId(itemId);
-
-        postResponse.setComments(comments);
-
-        return postResponse;
+        return converted.get(0);
     }
 
     @Override
