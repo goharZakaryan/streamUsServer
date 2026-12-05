@@ -627,37 +627,18 @@ public class UserProfileServiceImpl implements UserProfileService {
     }
 
     public List<MediaItemDTO> getUserMedia(Long userId, int page, int size, String mediaType) {
-        List<MediaItem> mediaItems = new ArrayList<>();
+        List<MediaItem> mediaItems;
         if (!mediaType.equalsIgnoreCase(ImageType.MUSIC.name())) {
-
-
-            if (!mediaType.equalsIgnoreCase(ImageType.MUSIC.name())) {
-                mediaItems = mediaItemRepository.findByPostAccountIdAndTypeIn(
-                        userId,
-                        List.of(ImageType.PHOTO, ImageType.VIDEO)
-                );
-
-                List<Long> postIds = mediaItems.stream()
-                        .filter(m -> m.getPost() != null)
-                        .map(m -> m.getPost().getId())
-                        .distinct()
-                        .collect(Collectors.toList());
-                postService.incrementViews(postIds);
-            }
-
             mediaItems = mediaItemRepository.findByPostAccountIdAndTypeIn(
                     userId,
                     List.of(ImageType.PHOTO, ImageType.VIDEO)
             );
-
-        } else  {
-
+        } else {
             mediaItems = mediaItemRepository.findByPostAccountIdAndType(
                     userId,
                     ImageType.MUSIC
             );
         }
-        // Filter by media type (e.g., 1 for images, 2 for videos)
 
         return mediaItems.stream()
                 .map(mediaItemMapper::convertToMediaItemDTO)

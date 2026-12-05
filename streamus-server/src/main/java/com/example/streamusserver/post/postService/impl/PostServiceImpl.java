@@ -480,12 +480,7 @@ public class PostServiceImpl implements PostService {
                 PageRequest.of(0, 50)
         );
 
-        if (!items.isEmpty()) {
-            List<Long> ids = items.stream()
-                    .map(Post::getId)
-                    .collect(Collectors.toList());
-            incrementViews(ids);
-        }
+
 
         List<PostResponse> dtos = postMapper.converttoDto(items);
         response.setError(false);
