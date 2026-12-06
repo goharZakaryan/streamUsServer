@@ -861,4 +861,137 @@ public class ChatController {
         public String replyToText = "";
         public boolean isForwarded = false;
     }
+
+    @PostMapping("/dialogs_new/search")
+    public ResponseEntity<Object> searchDialogs(
+            @RequestParam("accountId") Long accountId,
+            @RequestParam("accessToken") String accessToken,
+            @RequestParam(value = "query", defaultValue = "") String query
+    ) {
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) {
+            return getDialogs(accountId, accessToken, 0);
+        }
+
+        List< Map< String, Object > > matchedChats = new ArrayList<>();
+
+        for (Map.Entry<String, Integer> entry : PAIR_TO_CHAT_ID.entrySet()) {
+            String[] parts = entry.getKey().split("_");
+            if (parts.length != 2) continue;
+
+            long u1 = Long.parseLong(parts[0]);
+            long u2 = Long.parseLong(parts[1]);
+            if (u1 != accountId && u2 != accountId) continue;
+
+            long peerId = (u1 == accountId) ? u2 : u1;
+            Integer cId = entry.getValue();
+
+            List<ChatMessagePayload> rawMsgs = CHAT_MESSAGES.getOrDefault(cId, Collections.emptyList());
+            List<ChatMessagePayload> visibleMsgs = new ArrayList<>();
+            for (ChatMessagePayload m : rawMsgs) {
+                if (!m.hiddenForUsers.contains(accountId)) {
+                    visibleMsgs.add(m);
+                }
+            }
+            if (visibleMsgs.isEmpty()) continue;
+
+            String peerUsername = "";
+            String peerFullname = "User #" + peerId;
+            String peerPhotoUrl = "";
+            int peerState = 0;
+            int peerVerify = 0;
+
+            try {
+                ProfileDto peerProfile = userProfileService.getProfile(peerId);
+                if (peerProfile != null) {
+                    if (peerProfile.getUsername() != null) peerUsername = peerProfile.getUsername();
+                    if (peerProfile.getFullname() != null && !peerProfile.getFullname().isEmpty()) {
+                        peerFullname = peerProfile.getFullname();
+                    } else if (!peerUsername.isEmpty()) {
+                        peerFullname = peerUsername;
+                    }
+                    peerState = peerProfile.getState();
+                    peerVerify = peerProfile.getVerify();
+
+                    if (peerProfile.getLowPhotoUrl() != null && !peerProfile.getLowPhotoUrl().isEmpty()) {
+                        peerPhotoUrl = peerProfile.getLowPhotoUrl();
+                    } else if (peerProfile.getNormalPhotoUrl() != null && !peerProfile.getNormalPhotoUrl().isEmpty()) {
+                        peerPhotoUrl = peerProfile.getNormalPhotoUrl();
+                    } else if (peerProfile.getPhotoUrl() != null && !peerProfile.getPhotoUrl().isEmpty()) {
+                        peerPhotoUrl = peerProfile.getPhotoUrl();
+                    }
+
+                    if (!peerPhotoUrl.isEmpty() && !peerPhotoUrl.startsWith("http")) {
+                        if (!peerPhotoUrl.startsWith("/")) peerPhotoUrl = "/" + peerPhotoUrl;
+                        peerPhotoUrl = "https://cabana-contents-creme.ngrok-free.dev" + peerPhotoUrl;
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Profile loading error ID={}: {}", peerId, e.getMessage());
+            }
+
+            boolean nameMatched = peerFullname.toLowerCase(Locale.ROOT).contains(q)
+                    || peerUsername.toLowerCase(Locale.ROOT).contains(q);
+
+            // Ищем самое свежее сообщение, содержащее запрос
+            ChatMessagePayload matchedMsg = null;
+            for (int i = visibleMsgs.size() - 1; i >= 0; i--) {
+                ChatMessagePayload m = visibleMsgs.get(i);
+                if (m.message != null && m.message.toLowerCase(Locale.ROOT).contains(q)) {
+                    matchedMsg = m;
+                    break;
+                }
+            }
+
+            if (!nameMatched && matchedMsg == null) {
+                continue;
+            }
+
+            ChatMessagePayload displayMsg = (matchedMsg != null) ? matchedMsg : visibleMsgs.get(visibleMsgs.size() - 1);
+            String previewText = displayMsg.message;
+            if (previewText == null || previewText.isEmpty()) {
+                if (displayMsg.videoUrl != null && !displayMsg.videoUrl.isEmpty()) previewText = "Video";
+                else if (displayMsg.imgUrl != null && !displayMsg.imgUrl.isEmpty()) {
+                    previewText = (displayMsg.stickerId != 0) ? "Sticker" : "Photo";
+                }
+            }
+
+            boolean isBlocked = ModerationController.isBlockedBetween(accountId, peerId);
+
+            Map<String, Object> chatItem = new HashMap<>();
+            chatItem.put("id", cId);
+            chatItem.put("fromUserId", accountId);
+            chatItem.put("toUserId", peerId);
+            chatItem.put("withUserId", peerId);
+            chatItem.put("withUserUsername", peerUsername);
+            chatItem.put("withUserFullname", peerFullname);
+            chatItem.put("withUserPhotoUrl", peerPhotoUrl);
+            chatItem.put("withUserState", peerState);
+            chatItem.put("withUserVerify", peerVerify);
+            chatItem.put("withUserBlocked", isBlocked);
+            chatItem.put("blocked", isBlocked);
+            chatItem.put("lastMessage", previewText);
+            chatItem.put("lastMessageAgo", displayMsg.timeAgo);
+            chatItem.put("lastMessageCreateAt", displayMsg.createAt);
+            chatItem.put("newMessagesCount", 0);
+            chatItem.put("createAt", displayMsg.createAt);
+            chatItem.put("date", displayMsg.date);
+            chatItem.put("timeAgo", displayMsg.timeAgo);
+            chatItem.put("unreadMessagesCount", 0);
+            chatItem.put("messagesCount", visibleMsgs.size());
+
+            matchedChats.add(chatItem);
+        }
+
+        matchedChats.sort((a, b) -> Integer.compare(
+                ((Number) b.get("lastMessageCreateAt")).intValue(),
+                ((Number) a.get("lastMessageCreateAt")).intValue()
+        ));
+
+        return ResponseEntity.ok(Map.of(
+                "error", false,
+                "error_code", 0,
+                "chats", matchedChats
+        ));
+    }
 }
