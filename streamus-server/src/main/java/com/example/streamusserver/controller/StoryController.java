@@ -1,15 +1,18 @@
 package com.example.streamusserver.controller;
 
+import com.example.streamusserver.dto.MediaItemDTO;
 import com.example.streamusserver.dto.guests.GuestsRequest;
 import com.example.streamusserver.dto.guests.GuestsResponse;
 import com.example.streamusserver.dto.reduest.StoryRequestDto;
 import com.example.streamusserver.dto.reduest.StoryViewersRequestDto;
+import com.example.streamusserver.dto.response.StoryResponseDto;
 import com.example.streamusserver.dto.response.StoryViewResponseDTO;
 import com.example.streamusserver.model.Story;
 import com.example.streamusserver.model.StoryGroup;
 import com.example.streamusserver.model.StoryView;
 import com.example.streamusserver.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -75,5 +78,15 @@ public class StoryController {
     @PostMapping("/viewers")
     public ResponseEntity<GuestsResponse> getGuests(@RequestBody StoryViewersRequestDto request) {
         return ResponseEntity.ok(storyService.getViewers(request));
+    }
+    @GetMapping()
+    public ResponseEntity<List<StoryResponseDto>> loadMedia(@RequestParam("id") Long id) {
+        try {
+            return ResponseEntity.ok(storyService.findByUserId(id));
+        } catch (Exception e) {
+            e.printStackTrace();
+            // Return a meaningful error code (e.g., HTTP 500)
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
+        }
     }
 }

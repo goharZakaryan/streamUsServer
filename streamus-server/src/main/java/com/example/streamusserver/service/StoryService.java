@@ -1,8 +1,8 @@
 package com.example.streamusserver.service;
 
-import com.example.streamusserver.dto.guests.GuestsRequest;
 import com.example.streamusserver.dto.guests.GuestsResponse;
 import com.example.streamusserver.dto.reduest.StoryViewersRequestDto;
+import com.example.streamusserver.dto.response.StoryResponseDto;
 import com.example.streamusserver.dto.response.StoryViewResponseDTO;
 import com.example.streamusserver.model.Story;
 import com.example.streamusserver.model.StoryGroup;
@@ -15,6 +15,8 @@ public interface StoryService {
     void deleteStory(Long storyId, Long userId);
 
     List<StoryViewResponseDTO> getStoryViewers(Long storyId, Long ownerId);
+
+    List<StoryResponseDto> findByUserId(Long userId);
 
     void viewStory(Long storyId, Long viewerId);
 

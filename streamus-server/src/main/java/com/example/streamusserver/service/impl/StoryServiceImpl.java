@@ -3,6 +3,7 @@ package com.example.streamusserver.service.impl;
 import com.example.streamusserver.dto.guests.GuestDto;
 import com.example.streamusserver.dto.guests.GuestsResponse;
 import com.example.streamusserver.dto.reduest.StoryViewersRequestDto;
+import com.example.streamusserver.dto.response.StoryResponseDto;
 import com.example.streamusserver.dto.response.StoryViewResponseDTO;
 import com.example.streamusserver.exception.UserNotFoundException;
 import com.example.streamusserver.model.Story;
@@ -184,7 +185,14 @@ public class StoryServiceImpl implements StoryService {
         story.setActive(false);
         storyRepository.save(story);
     }
+    @Override
+    public List<StoryResponseDto> findByUserId(Long userId) {
+        List<Story> stories = storyRepository.findByUserId(userId);
 
+        return stories.stream()
+                .map(StoryResponseDto::new)
+                .collect(Collectors.toList());
+    }
     private List<GuestDto> guestsDto(Set<UserProfile> guests) {
         return guests.stream()
                 .map(guest -> {

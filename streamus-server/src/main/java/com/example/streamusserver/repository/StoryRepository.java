@@ -21,4 +21,6 @@ public interface StoryRepository extends JpaRepository<Story, Long> {
     @Modifying
     @Query("UPDATE Story s SET s.isActive = false WHERE s.expiresAt <= :now")
     void deactivateExpiredStories(@Param("now") LocalDateTime now);
+
+    List<Story> findByUserId(Long userId);
 }
