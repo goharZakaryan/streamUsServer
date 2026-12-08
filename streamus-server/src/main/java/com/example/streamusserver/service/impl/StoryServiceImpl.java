@@ -174,16 +174,18 @@ public class StoryServiceImpl implements StoryService {
                 .collect(Collectors.toList());
     }
 
+    @Override
+    @Transactional
     public void deleteStory(Long userId, Long storyId) {
         Story story = storyRepository.findById(storyId)
                 .orElseThrow(() -> new RuntimeException("Story not found"));
-
         if (!story.getUserId().equals(userId)) {
             throw new RuntimeException("Not authorized to delete this story");
         }
-
-        story.setActive(false);
-        storyRepository.save(story);
+        if (story.getViewedBy() != null) {
+            story.getViewedBy().clear();
+        }
+        storyRepository.delete(story);
     }
     @Override
     public List<StoryResponseDto> findByUserId(Long userId) {
