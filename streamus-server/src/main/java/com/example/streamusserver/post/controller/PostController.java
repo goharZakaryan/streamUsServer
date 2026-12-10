@@ -219,4 +219,10 @@ public class PostController {
         }
         return request.getRemoteAddr();
     }
+
+    @PostMapping("/posts/views")
+    public ResponseEntity<Void> addPostViews(@RequestBody List<Long> postIds) {
+        postService.incrementViews(postIds);
+        return ResponseEntity.ok().build();
+    }
 }
